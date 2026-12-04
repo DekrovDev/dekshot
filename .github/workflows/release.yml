@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet and Test
+        run: |
+          go vet ./...
+          go test -v ./...
+      - name: Build release binary and checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -trimpath -ldflags="-H windowsgui -s -w" -o dist/dekshot.exe .
+          go build -trimpath -o dist/dekshot-debug.exe .
+          $ver = (& ./dist/dekshot-debug.exe --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $ver) { throw "Version check failed" }
+          Remove-Item -Force dist/dekshot-debug.exe
+          $hash = (Get-FileHash -LiteralPath dist/dekshot.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath dist/SHA256SUMS.txt -Value "$hash  dekshot.exe" -NoNewline
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -cnotmatch '^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw "Invalid release tag: $env:GITHUB_REF"
+          }
+          $tag = $Matches[1]
+          gh release view $tag --repo $env:GH_REPO *> $null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Release $tag already exists."
+          }
+          $notes = @"
+          ## DekShot $tag (Windows x64)
+
+          - **Portable single executable:** download \`dekshot.exe\` and run it directly (no installer, no Go, no external runtime).
+          - **Default hotkey:** \`Ctrl+Shift+X\` (plus automatic \`Win+Shift+S\` clipboard capture; configurable in tray -> \`Change Hotkey...\`).
+          - **Controls:** hover edges for the adaptive movable drag grip, drag the screenshot into any app, hover bottom for \`Copy\` / \`Style\` / \`Blur\` / \`Save\` / \`To Stack\` / \`Close\`, resize from any of the 4 corners or mouse wheel.
+          "@
+          $notes | Set-Content -LiteralPath dist/RELEASE_NOTES.md -Encoding UTF8
+          gh release create $tag dist/dekshot.exe dist/SHA256SUMS.txt --verify-tag --title "DekShot $tag" --notes-file dist/RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Release creation failed." }

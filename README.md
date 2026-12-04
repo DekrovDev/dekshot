@@ -1,8 +1,14 @@
 # DekShot
 
-Лёгкая нативная утилита для Windows (чистый Go + Win32 API, без Electron/WebView2): «липкие» миниатюры скриншотов, стек в углу, мгновенный Drag-and-Drop в любое приложение, замазывание секретов и стильная обводка/тень/фон в 1 клик.
+Лёгкая нативная утилита для Windows (чистый Go + Win32 API, без Electron/WebView2): «липкие» миниатюры скриншотов, стек в углу, адаптивная подвижная ручка перетаскивания, мгновенный Drag-and-Drop в любое приложение, замазывание секретов и оформление в 1 клик.
 
-Links: https://links.dekrov.com
+**[Скачать `dekshot.exe` (Windows x64)](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** · **[Все релизы](https://github.com/DekrovDev/dekshot/releases/latest)** · **Links:** https://links.dekrov.com
+
+## Быстрый старт (для пользователей)
+1. Скачай один файл **[`dekshot.exe`](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** (установка и Go не нужны).
+2. Запусти `dekshot.exe` — иконка появится в системном трее.
+3. Нажми **`Ctrl+Shift+X`** (или сделай обычный скрин `Win+Shift+S`) — миниатюра повиснет на экране.
+   - Поменять горячую клавишу можно в трее: ПКМ по иконке → **`Change Hotkey...`**.
 
 ## Возможности
 - **Захват экрана по хоткею (`Ctrl+Shift+X` по умолчанию) или автоподхват `Win+Shift+S`:**

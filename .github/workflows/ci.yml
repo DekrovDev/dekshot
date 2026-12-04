@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: ['master', 'main']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -v ./...
+      - name: Build GUI and Debug binaries
+        run: |
+          go build -trimpath -ldflags="-H windowsgui -s -w" -o dekshot.exe .
+          go build -trimpath -o dekshot-debug.exe .
+          ./dekshot-debug.exe --version
