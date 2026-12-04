@@ -53,13 +53,13 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "Release $tag already exists."
           }
-          $notes = @"
-          ## DekShot $tag (Windows x64)
+          $notes = @'
+## DekShot __TAG__ (Windows x64)
 
-          - **Portable single executable:** download \`dekshot.exe\` and run it directly (no installer, no Go, no external runtime).
-          - **Default hotkey:** \`Ctrl+Shift+X\` (plus automatic \`Win+Shift+S\` clipboard capture; configurable in tray -> \`Change Hotkey...\`).
-          - **Controls:** hover edges for the adaptive movable drag grip, drag the screenshot into any app, hover bottom for \`Copy\` / \`Style\` / \`Blur\` / \`Save\` / \`To Stack\` / \`Close\`, resize from any of the 4 corners or mouse wheel.
-          "@
+- **Portable single executable:** download `dekshot.exe` and run it directly (no installer, no Go, no external runtime).
+- **Default hotkey:** `Ctrl+Shift+X` (plus automatic `Win+Shift+S` clipboard capture; configurable in tray -> `Change Hotkey...`).
+- **Controls:** hover edges for the adaptive movable drag grip, drag the screenshot into any app, hover bottom for `Copy` / `Style` / `Blur` / `Save` / `To Stack` / `Close`, resize from any of the 4 corners or mouse wheel.
+'@.Replace('__TAG__', $tag)
           $notes | Set-Content -LiteralPath dist/RELEASE_NOTES.md -Encoding UTF8
           gh release create $tag dist/dekshot.exe dist/SHA256SUMS.txt --verify-tag --title "DekShot $tag" --notes-file dist/RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Release creation failed." }

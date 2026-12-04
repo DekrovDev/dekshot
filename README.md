@@ -1,49 +1,51 @@
 # DekShot
 
-Лёгкая нативная утилита для Windows (чистый Go + Win32 API, без Electron/WebView2): «липкие» миниатюры скриншотов, стек в углу, адаптивная подвижная ручка перетаскивания, мгновенный Drag-and-Drop в любое приложение, замазывание секретов и оформление в 1 клик.
+Lightweight native Windows utility (pure Go + Win32 API, no Electron/WebView2): sticky screenshot cards, corner stack dock, adaptive movable Ghost drag handle, instant OS Drag-and-Drop into any app, secret redaction/blur, and 1-click styling.
 
-**[Скачать `dekshot.exe` (Windows x64)](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** · **[Все релизы](https://github.com/DekrovDev/dekshot/releases/latest)** · **Links:** https://links.dekrov.com
+**[Download `dekshot.exe` (Windows x64)](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** · **[All Releases](https://github.com/DekrovDev/dekshot/releases/latest)** · **Links:** https://links.dekrov.com
 
-## Быстрый старт (для пользователей)
-1. Скачай один файл **[`dekshot.exe`](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** (установка и Go не нужны).
-2. Запусти `dekshot.exe` — иконка появится в системном трее.
-3. Нажми **`Ctrl+Shift+X`** (или сделай обычный скрин `Win+Shift+S`) — миниатюра повиснет на экране.
-   - Поменять горячую клавишу можно в трее: ПКМ по иконке → **`Change Hotkey...`**.
+## Quick Start
 
-## Возможности
-- **Захват экрана по хоткею (`Ctrl+Shift+X` по умолчанию) или автоподхват `Win+Shift+S`:**
-  - Мгновенная заморозка кадра, умный магнит к границам окон (`DWM`) без теней Windows 11, свободное выделение области с учётом мультимониторов и DPI (`PerMonitorV2`).
-- **«Липкая» миниатюра + стек в углу:**
-  - Карточка в покое — только сам скриншот, без рамок и кнопок, и **не исчезает сама**, пока не нажмёшь `×`.
-  - При создании второго скриншота первый плавно сворачивается в угол, а на его месте появляется компактный бейдж **DekShot** со счётчиком.
-  - Клик по бейджу плавно раскрывает все накопленные скриншоты в углу; с каждым можно работать независимо и одновременно (копировать, менять стиль, замазывать, увеличивать, перетаскивать).
-  - Откреплённую карточку можно вернуть в стек с возвратом к начальному компактному размеру кнопкой **`To Stack`**, перетягиванием обратно на угловой бейдж / другую карточку, или через пункт трея **`Gather All to Stack`**.
-- **Адаптивная внешняя ручка + быстрый Drag-and-Drop (как в Firefox Ghost UI):**
-  - При подходе курсора к любой из 4 сторон снаружи появляется одна подвижная Ghost-капсула строго у курсора — за неё карточка свободно перетаскивается по экрану (также работает ПКМ-перетаскивание).
-  - Тянешь **за сам скриншот** → запускается системный Drag-and-Drop (`CF_HDROP`) прямо в Telegram, браузер, Figma, Discord, Slack, VS Code или Проводник.
-  - Ресайз **за любой из 4 углов** или **колёсиком мыши** поверх карточки.
-- **Внешняя панель и оформление в 1 клик (`Crisp`, `Card`, `Frame`, `Glow`, `Raw`):**
-  - Плавающая Ghost-панель вынесена снаружи под скриншот и не перекрывает картинку.
-  - Anti-aliased SDF-скругление углов, тонкая hairline-кромка, мягкая тень, цветная рамка/свечение или градиентная карточка с соотношением сторон (`Auto`, `16:9`, `4:3`, `1:1`).
-- **Замазывание секретов (`Blur`):**
-  - Выделение прямоугольников для пикселизации или размытия токенов/паролей/email до копирования или отправки.
-- **Гибкая настройка хоткея:**
-  - Смена горячей клавиши прямо из трея (`Change Hotkey...`) или в `%APPDATA%\dekshot\config.json` (поддерживает `Ctrl+Shift+X`, `PrintScreen`, `F9`, `none`).
+1. Download the single portable file **[`dekshot.exe`](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** (no installer and no Go toolchain required).
+2. Run `dekshot.exe` — an icon appears in the system tray.
+3. Press **`Ctrl+Shift+X`** (or take a standard `Win+Shift+S` screenshot) — the screenshot stays pinned on screen.
+   - To change the hotkey anytime, right-click the tray icon → **`Change Hotkey...`**.
 
-## Сборка и запуск
+## Features
+
+- **Hotkey screen capture (`Ctrl+Shift+X` default) + automatic `Win+Shift+S` pickup:**
+  - Instant screen freeze, smart `DWM` window snapping without Windows 11 drop-shadow bleed, and free-region selection across multi-monitor `PerMonitorV2` DPI setups.
+- **Sticky screenshot cards + corner stack dock:**
+  - Idle cards show only the clean screenshot with no permanent clutter and **stay on screen** until you explicitly close them (`×`).
+  - Taking another screenshot smoothly folds the previous one into a compact **DekShot** corner badge with a counter.
+  - Click the badge to smoothly expand all stacked screenshots in the corner; act on every card independently and simultaneously.
+  - Return any detached card back into the stack (and reset it to the initial compact width) via **`To Stack`**, dragging it onto the corner badge or another card, or **`Gather All to Stack`** from the tray menu.
+- **Adaptive outside drag grip + instant Drag-and-Drop (Firefox Ghost UI style):**
+  - Approaching any of the 4 edges spawns a single movable Ghost capsule `3px` outside the card at the cursor position to drag the card around (right-click drag also works).
+  - Drag **the screenshot itself** to trigger native Windows OLE Drag-and-Drop (`CF_HDROP`) directly into Telegram, browsers, Figma, Discord, Slack, VS Code, or File Explorer.
+  - Resize smoothly from **any of the 4 corners** or by scrolling the **mouse wheel** over the card.
+- **Floating outside toolbar & 1-click styling (`Crisp`, `Card`, `Frame`, `Glow`, `Raw`):**
+  - The action pill (`Copy`, `Style`, `Blur`, `Save`, `To Stack`, `Close`) floats outside below the screenshot without covering the image.
+  - Anti-aliased SDF rounded corners, hairline border, soft shadow, colored frame/glow, or gradient card background with aspect ratio presets (`Auto`, `16:9`, `4:3`, `1:1`).
+- **Secret redaction (`Blur`):**
+  - Draw rectangles to pixelate or blur tokens, passwords, or emails before copying or sharing.
+- **Configurable hotkey:**
+  - Change the shortcut directly from the tray (`Change Hotkey...`) or edit `%APPDATA%\dekshot\config.json` (supports combos like `Ctrl+Shift+X`, `PrintScreen`, `F9`, or `none`).
+
+## Build from Source
 
 ```powershell
-# Тесты
+# Run tests
 go test -v ./...
 
-# GUI-сборка (без окна консоли)
-go build -ldflags="-H windowsgui -s -w" -o dekshot.exe .
+# GUI build (no console window)
+go build -trimpath -ldflags="-H windowsgui -s -w" -o dekshot.exe .
 
-# Debug-сборка (с консолью)
+# Debug build (with console output)
 go build -o dekshot-debug.exe .
 ```
 
-## CLI-режим
+## CLI Mode
 
 ```powershell
 dekshot-debug.exe --version
@@ -51,5 +53,6 @@ dekshot-debug.exe --capture
 dekshot-debug.exe --render input.png --out styled.png --preset card --aspect 16:9
 ```
 
-## Лицензия
+## License
+
 MIT
