@@ -22,14 +22,16 @@ type overlayState struct {
 	backBmp       uintptr
 	backOldBmp    uintptr
 
-	hwnd      uintptr
-	dragging  bool
-	snapMode  bool
-	startPt   point // client coords
-	curPt     point // client coords
-	selRect   rect  // client coords
-	confirmed bool
-	canceled  bool
+	hwnd       uintptr
+	recordMode bool
+	dragging   bool
+	snapMode   bool
+	startPt    point // client coords
+	curPt      point // client coords
+	selRect    rect  // client coords
+	selHWND    uintptr
+	confirmed  bool
+	canceled   bool
 }
 
 var activeOverlay *overlayState
@@ -37,9 +39,47 @@ var activeOverlay *overlayState
 // RunSelectionOverlay captures the screen immediately and lets the user drag a region or click a window.
 // Returns nil, nil if the user cancels with Esc or right-click.
 func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
+	shot, _, sr, _, ok, err := runOverlayInternal(excludeHWND, false)
+	if err != nil || !ok {
+		return nil, err
+	}
+	w, h := int(sr.Right-sr.Left), int(sr.Bottom-sr.Top)
+	if w < 4 || h < 4 {
+		return nil, nil
+	}
+	crop := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		sy := int(sr.Top) + y
+		srcOff := sy*shot.Stride + int(sr.Left)*4
+		dstOff := y * crop.Stride
+		copy(crop.Pix[dstOff:dstOff+crop.Stride], shot.Pix[srcOff:srcOff+crop.Stride])
+	}
+	return crop, nil
+}
+
+// RunRecordRegionOverlay lets the user select a screen recording region (drag, click window to follow it, or press F for full monitor).
+// Returns the absolute screen coordinates, target window HWND (when snapped to a window, else 0), and ok=true.
+func RunRecordRegionOverlay(excludeHWND uintptr) (rect, uintptr, bool, error) {
+	_, vs, sr, targetHWND, ok, err := runOverlayInternal(excludeHWND, true)
+	if err != nil || !ok {
+		return rect{}, 0, false, err
+	}
+	abs := rect{
+		Left:   vs.Left + sr.Left,
+		Top:    vs.Top + sr.Top,
+		Right:  vs.Left + sr.Right,
+		Bottom: vs.Top + sr.Bottom,
+	}
+	if abs.Right-abs.Left < 16 || abs.Bottom-abs.Top < 16 {
+		return rect{}, 0, false, nil
+	}
+	return abs, targetHWND, true, nil
+}
+
+func runOverlayInternal(excludeHWND uintptr, recordMode bool) (*image.NRGBA, rect, rect, uintptr, bool, error) {
 	shot, vs, err := CaptureVirtualScreen()
 	if err != nil {
-		return nil, err
+		return nil, vs, rect{}, 0, false, err
 	}
 	w := int(vs.Right - vs.Left)
 	h := int(vs.Bottom - vs.Top)
@@ -63,7 +103,7 @@ func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
 	_, _, _ = pReleaseDC.Call(0, screenDC)
 	if backBmp == 0 {
 		_, _, _ = pDeleteDC.Call(backDC)
-		return nil, fmt.Errorf("overlay backbuffer creation failed")
+		return nil, vs, rect{}, 0, false, fmt.Errorf("overlay backbuffer creation failed")
 	}
 	backOld, _, _ := pSelectObject.Call(backDC, backBmp)
 	defer func() {
@@ -83,6 +123,7 @@ func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
 		backDC:        backDC,
 		backBmp:       backBmp,
 		backOldBmp:    backOld,
+		recordMode:    recordMode,
 		snapMode:      true,
 	}
 	activeOverlay = st
@@ -100,16 +141,20 @@ func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
 	}
 	_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
+	title := "DekShot Capture"
+	if recordMode {
+		title = "DekShot Record Region"
+	}
 	hwnd, _, err := pCreateWindowExW.Call(
 		wsExTopmost|wsExToolWin,
 		uintptr(unsafe.Pointer(clsName)),
-		uintptr(unsafe.Pointer(utf16Ptr("DekShot Capture"))),
+		uintptr(unsafe.Pointer(utf16Ptr(title))),
 		wsPopup|wsVisible,
 		uintptr(vs.Left), uintptr(vs.Top), uintptr(w), uintptr(h),
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
-		return nil, fmt.Errorf("overlay CreateWindowExW failed: %v", err)
+		return nil, vs, rect{}, 0, false, fmt.Errorf("overlay CreateWindowExW failed: %v", err)
 	}
 	st.hwnd = hwnd
 	_, _, _ = pSetForegroundWindow.Call(hwnd)
@@ -129,20 +174,9 @@ func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
 	_, _, _ = pDestroyWindow.Call(hwnd)
 
 	if st.canceled || !st.confirmed {
-		return nil, nil
+		return nil, vs, rect{}, 0, false, nil
 	}
-	sr := st.selRect
-	if sr.Right-sr.Left < 4 || sr.Bottom-sr.Top < 4 {
-		return nil, nil
-	}
-	crop := image.NewNRGBA(image.Rect(0, 0, int(sr.Right-sr.Left), int(sr.Bottom-sr.Top)))
-	for y := 0; y < crop.Bounds().Dy(); y++ {
-		sy := int(sr.Top) + y
-		srcOff := sy*shot.Stride + int(sr.Left)*4
-		dstOff := y * crop.Stride
-		copy(crop.Pix[dstOff:dstOff+crop.Stride], shot.Pix[srcOff:srcOff+crop.Stride])
-	}
-	return crop, nil
+	return shot, vs, st.selRect, st.selHWND, true, nil
 }
 
 func (st *overlayState) updateSnapAtCursor() {
@@ -153,6 +187,7 @@ func (st *overlayState) updateSnapAtCursor() {
 	}
 	if !st.snapMode {
 		st.selRect = rect{}
+		st.selHWND = 0
 		return
 	}
 	w := st.vsRect.Right - st.vsRect.Left
@@ -167,11 +202,13 @@ func (st *overlayState) updateSnapAtCursor() {
 			}
 			if r.Right-r.Left >= 8 && r.Bottom-r.Top >= 8 {
 				st.selRect = r
+				st.selHWND = winT.HWND
 				return
 			}
 		}
 	}
 	st.selRect = rect{}
+	st.selHWND = 0
 }
 
 func (st *overlayState) paint(hdc uintptr) {
@@ -196,8 +233,12 @@ func (st *overlayState) paint(hdc uintptr) {
 
 		// Resolution pill near selection corner (#17171b Ghost capsule look)
 		label := fmt.Sprintf(" %d × %d ", sw, sh)
-		if !st.dragging && st.snapMode {
-			label = fmt.Sprintf(" Window  %d × %d ", sw, sh)
+		if !st.dragging && st.snapMode && st.selHWND != 0 {
+			if st.recordMode {
+				label = fmt.Sprintf(" Follow Window  %d × %d ", sw, sh)
+			} else {
+				label = fmt.Sprintf(" Window  %d × %d ", sw, sh)
+			}
 		}
 		pillW := int32(len(label)*7 + 18)
 		pillH := int32(24)
@@ -222,6 +263,29 @@ func (st *overlayState) paint(hdc uintptr) {
 		_, _, _ = pSetBkMode.Call(st.backDC, 1)
 		_, _, _ = pSetTextColor.Call(st.backDC, 0x00FFFFFF)
 		_, _, _ = pDrawTextW.Call(st.backDC, uintptr(unsafe.Pointer(utf16Ptr(label))), ^uintptr(0), uintptr(unsafe.Pointer(&pillRect)), 0x25)
+		_, _, _ = pSelectObject.Call(st.backDC, oldF)
+		_, _, _ = pDeleteObject.Call(fnt)
+	}
+
+	if st.recordMode {
+		mon := MonitorFullRectFromPoint(getCursorPos())
+		hint := " Record Screen: Drag area  ·  Click window  ·  F = Full Screen  ·  Esc = Cancel "
+		hw := int32(len(hint)*7 + 20)
+		hh := int32(28)
+		hx := (mon.Left - st.vsRect.Left) + ((mon.Right - mon.Left) - hw)/2
+		hy := (mon.Top - st.vsRect.Top) + 16
+		hr := rect{hx, hy, hx + hw, hy + hh}
+		bgBr, _, _ := pCreateSolidBrush.Call(0x001B1717)
+		_, _, _ = pFillRect.Call(st.backDC, uintptr(unsafe.Pointer(&hr)), bgBr)
+		_, _, _ = pDeleteObject.Call(bgBr)
+		rimBr, _, _ := pCreateSolidBrush.Call(0x0052525B)
+		_, _, _ = pFrameRect.Call(st.backDC, uintptr(unsafe.Pointer(&hr)), rimBr)
+		_, _, _ = pDeleteObject.Call(rimBr)
+		fnt, _, _ := pCreateFontW.Call(13, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, uintptr(unsafe.Pointer(utf16Ptr("Segoe UI"))))
+		oldF, _, _ := pSelectObject.Call(st.backDC, fnt)
+		_, _, _ = pSetBkMode.Call(st.backDC, 1)
+		_, _, _ = pSetTextColor.Call(st.backDC, 0x00F4F4F5)
+		_, _, _ = pDrawTextW.Call(st.backDC, uintptr(unsafe.Pointer(utf16Ptr(hint))), ^uintptr(0), uintptr(unsafe.Pointer(&hr)), 0x25)
 		_, _, _ = pSelectObject.Call(st.backDC, oldF)
 		_, _, _ = pDeleteObject.Call(fnt)
 	}
@@ -256,6 +320,19 @@ func overlayWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 				_, _, _ = pInvalidateRect.Call(hwnd, 0, 0)
 			}
 			return 0
+		case vkF:
+			if st.recordMode {
+				mon := MonitorFullRectFromPoint(getCursorPos())
+				st.selHWND = 0
+				st.selRect = rect{
+					Left:   mon.Left - st.vsRect.Left,
+					Top:    mon.Top - st.vsRect.Top,
+					Right:  mon.Right - st.vsRect.Left,
+					Bottom: mon.Bottom - st.vsRect.Top,
+				}
+				st.confirmed = true
+			}
+			return 0
 		case vkReturn:
 			if st.selRect.Right-st.selRect.Left >= 4 && st.selRect.Bottom-st.selRect.Top >= 4 {
 				st.confirmed = true
@@ -278,7 +355,7 @@ func overlayWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 		y := hiWord(lParam)
 		st.curPt = point{X: x, Y: y}
 		if st.dragging {
-			if abs32(x-st.startPt.X) >= 4 || abs32(y-st.startPt.Y) >= 4 {
+			if abs32(x-st.startPt.X) >= 6 || abs32(y-st.startPt.Y) >= 6 {
 				left, right := st.startPt.X, x
 				if left > right {
 					left, right = right, left
@@ -288,6 +365,7 @@ func overlayWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 					top, bottom = bottom, top
 				}
 				st.selRect = rect{Left: left, Top: top, Right: right, Bottom: bottom}
+				st.selHWND = 0
 			}
 		} else {
 			st.updateSnapAtCursor()
@@ -299,7 +377,7 @@ func overlayWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 			_, _, _ = pReleaseCapture.Call()
 			x := loWord(lParam)
 			y := hiWord(lParam)
-			if abs32(x-st.startPt.X) >= 4 || abs32(y-st.startPt.Y) >= 4 {
+			if abs32(x-st.startPt.X) >= 6 || abs32(y-st.startPt.Y) >= 6 {
 				left, right := st.startPt.X, x
 				if left > right {
 					left, right = right, left
@@ -309,6 +387,7 @@ func overlayWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 					top, bottom = bottom, top
 				}
 				st.selRect = rect{Left: left, Top: top, Right: right, Bottom: bottom}
+				st.selHWND = 0
 			} else {
 				// Click without drag: confirm window under cursor if snap mode highlighted one.
 				st.dragging = false

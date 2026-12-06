@@ -42,6 +42,20 @@ func MonitorWorkAreaFromPoint(pt point) (rect, float64) {
 	return vs, 1.0
 }
 
+// MonitorFullRectFromPoint returns the full monitor bounds (including taskbar) containing pt.
+func MonitorFullRectFromPoint(pt point) rect {
+	packed := (uintptr(uint32(pt.Y)) << 32) | uintptr(uint32(pt.X))
+	hMon, _, _ := pMonitorFromPoint.Call(packed, 2)
+	if hMon != 0 {
+		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+		ok, _, _ := pGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi)))
+		if ok != 0 {
+			return mi.RcMonitor
+		}
+	}
+	return VirtualScreenRect()
+}
+
 func monitorScale(hMon uintptr) float64 {
 	var dpiX, dpiY uint32
 	// MDT_EFFECTIVE_DPI = 0

@@ -7,16 +7,19 @@ import (
 	"os"
 
 	"github.com/DekrovDev/dekshot/internal/config"
+	"github.com/DekrovDev/dekshot/internal/record"
 	"github.com/DekrovDev/dekshot/internal/render"
 	"github.com/DekrovDev/dekshot/internal/win"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	captureFlag := flag.Bool("capture", false, "Open capture overlay immediately")
+	recordFlag := flag.Bool("record", false, "Open screen recording region overlay immediately")
 	renderInFlag := flag.String("render", "", "CLI mode: input PNG file path to style and export")
-	renderOutFlag := flag.String("out", "", "CLI mode: output PNG file path")
+	gifInFlag := flag.String("to-gif", "", "CLI mode: input MP4 file path to convert to animated GIF")
+	renderOutFlag := flag.String("out", "", "CLI mode: output PNG or GIF file path")
 	presetFlag := flag.String("preset", "", "Style preset: crisp, card, frame, glow, raw")
 	paddingFlag := flag.Int("padding", -1, "Card padding in px")
 	radiusFlag := flag.Int("radius", -1, "Corner radius in px")
@@ -50,7 +53,19 @@ func main() {
 		return
 	}
 
-	if err := win.RunApp(cfg, cfgPath, *captureFlag); err != nil {
+	if *gifInFlag != "" {
+		if *renderOutFlag == "" {
+			fmt.Fprintf(os.Stderr, "--out is required with --to-gif\n")
+			os.Exit(1)
+		}
+		if err := record.ExportMP4ToGIF(*gifInFlag, *renderOutFlag, cfg.RecordGIFFPS, cfg.RecordGIFWidth); err != nil {
+			fmt.Fprintf(os.Stderr, "GIF export error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if err := win.RunApp(cfg, cfgPath, *captureFlag, *recordFlag); err != nil {
 		fmt.Fprintf(os.Stderr, "DekShot startup error: %v\n", err)
 		os.Exit(1)
 	}

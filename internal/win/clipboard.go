@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"syscall"
 	"unsafe"
 
 	"github.com/DekrovDev/dekshot/internal/render"
@@ -66,6 +67,43 @@ func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, error) {
 		if r == 0 {
 			_, _, _ = pGlobalFree.Call(h)
 		}
+	}
+	return GetClipboardSeq(), nil
+}
+
+// WriteClipboardFile places a single file path as CF_HDROP onto the Windows clipboard so Ctrl+V pastes the file in Telegram, Explorer, or browsers.
+func WriteClipboardFile(hwnd uintptr, filePath string) (uint32, error) {
+	if filePath == "" {
+		return 0, fmt.Errorf("empty file path")
+	}
+	u16, err := syscall.UTF16FromString(filePath)
+	if err != nil {
+		return 0, err
+	}
+	hdrSize := 20 // sizeof(DROPFILES)
+	total := hdrSize + (len(u16)+1)*2
+	buf := make([]byte, total)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(hdrSize)) // pFiles
+	binary.LittleEndian.PutUint32(buf[16:20], 1)             // fWide = TRUE
+	for i, ch := range u16 {
+		binary.LittleEndian.PutUint16(buf[hdrSize+i*2:hdrSize+i*2+2], ch)
+	}
+
+	ok, _, _ := pOpenClipboard.Call(hwnd)
+	if ok == 0 {
+		return 0, fmt.Errorf("OpenClipboard failed")
+	}
+	defer pCloseClipboard.Call()
+	_, _, _ = pEmptyClipboard.Call()
+
+	h := allocGlobalBytes(buf)
+	if h == 0 {
+		return 0, fmt.Errorf("GlobalAlloc failed")
+	}
+	r, _, _ := pSetClipboardData.Call(uintptr(cfHDrop), h)
+	if r == 0 {
+		_, _, _ = pGlobalFree.Call(h)
+		return 0, fmt.Errorf("SetClipboardData(CF_HDROP) failed")
 	}
 	return GetClipboardSeq(), nil
 }

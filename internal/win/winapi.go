@@ -42,6 +42,8 @@ var (
 	pInvalidateRect          = user32.NewProc("InvalidateRect")
 	pUpdateWindow            = user32.NewProc("UpdateWindow")
 	pUpdateLayeredWindow     = user32.NewProc("UpdateLayeredWindow")
+	pSetLayeredWindowAttr    = user32.NewProc("SetLayeredWindowAttributes")
+	pSetWindowRgn            = user32.NewProc("SetWindowRgn")
 	pDefWindowProcW          = user32.NewProc("DefWindowProcW")
 	pGetMessageW             = user32.NewProc("GetMessageW")
 	pTranslateMessage        = user32.NewProc("TranslateMessage")
@@ -65,7 +67,15 @@ var (
 	pClientToScreen          = user32.NewProc("ClientToScreen")
 	pSetCapture              = user32.NewProc("SetCapture")
 	pReleaseCapture          = user32.NewProc("ReleaseCapture")
-	pTrackMouseEvent         = user32.NewProc("TrackMouseEvent")
+	pTrackMouseEvent          = user32.NewProc("TrackMouseEvent")
+	pSetWindowDisplayAffinity = user32.NewProc("SetWindowDisplayAffinity")
+	pSetWinEventHook          = user32.NewProc("SetWinEventHook")
+	pUnhookWinEvent           = user32.NewProc("UnhookWinEvent")
+	pGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
+	pPrintWindow              = user32.NewProc("PrintWindow")
+	pGetCursorInfo            = user32.NewProc("GetCursorInfo")
+	pGetIconInfo             = user32.NewProc("GetIconInfo")
+	pDrawIconEx              = user32.NewProc("DrawIconEx")
 	pSetForegroundWindow     = user32.NewProc("SetForegroundWindow")
 	pCreatePopupMenu         = user32.NewProc("CreatePopupMenu")
 	pAppendMenuW             = user32.NewProc("AppendMenuW")
@@ -80,6 +90,8 @@ var (
 	pDrawTextW               = user32.NewProc("DrawTextW")
 	pEnumWindows             = user32.NewProc("EnumWindows")
 	pIsWindowVisible         = user32.NewProc("IsWindowVisible")
+	pIsWindow                = user32.NewProc("IsWindow")
+	pGetShellWindow          = user32.NewProc("GetShellWindow")
 	pIsIconic                = user32.NewProc("IsIconic")
 	pGetWindowLongPtrW       = user32.NewProc("GetWindowLongPtrW")
 	pGetWindowTextW          = user32.NewProc("GetWindowTextW")
@@ -108,6 +120,8 @@ var (
 	pDeleteObject       = gdi32.NewProc("DeleteObject")
 	pBitBlt             = gdi32.NewProc("BitBlt")
 	pCreateSolidBrush   = gdi32.NewProc("CreateSolidBrush")
+	pCreateRectRgn      = gdi32.NewProc("CreateRectRgn")
+	pCombineRgn         = gdi32.NewProc("CombineRgn")
 	pCreatePen          = gdi32.NewProc("CreatePen")
 	pRoundRect          = gdi32.NewProc("RoundRect")
 	pRectangle          = gdi32.NewProc("Rectangle")
@@ -134,7 +148,17 @@ const (
 	wsExTopmost    = 0x00000008
 	wsExToolWin    = 0x00000080
 	wsExLayered    = 0x00080000
+	wsExTransparent = 0x00000020
 	wsExNoActivate = 0x08000000
+	wdaExcludeFromCapture     = 0x00000011
+	lwaColorkey               = 0x00000001
+	lwaAlpha                  = 0x00000002
+	rgnXor                    = 3
+	eventObjectLocationChange = 0x800B
+	winEventOutOfContext      = 0x0000
+	pwRenderFullContent       = 0x00000002
+	cursorShowing             = 0x00000001
+	diNormal              = 0x0003
 
 	swHide       = 0
 	swShow       = 5
@@ -169,6 +193,7 @@ const (
 	vkEscape  = 0x1B
 	vkReturn  = 0x0D
 	vkSpace   = 0x20
+	vkF       = 0x46
 	vkControl = 0x11
 	vkShift   = 0x10
 	vkMenu    = 0x12

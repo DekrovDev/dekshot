@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/DekrovDev/dekshot/internal/config"
@@ -15,22 +17,29 @@ import (
 )
 
 const (
-	wmTrayIcon    = wmUser + 10
-	wmStartCap    = wmUser + 11
-	hotkeyID      = 1
-	trayIconID    = 1
-	timerTrayID   = 102
-	menuCapture   = 1001
-	menuToggle    = 1002
-	menuGather    = 1010
-	menuClearAll  = 1003
-	menuWatchClip = 1004
-	menuChangeHK  = 1005
-	menuOpenDir   = 1006
-	menuOpenCfg   = 1007
-	menuAutostart = 1008
-	menuExit      = 1009
-	menuPresetBase = 1100
+	wmTrayIcon      = wmUser + 10
+	wmStartCap      = wmUser + 11
+	wmStartRec      = wmUser + 12
+	wmRecordDone    = wmUser + 13
+	wmGifDone       = wmUser + 14
+	hotkeyID        = 1
+	recHotkeyID     = 2
+	trayIconID      = 1
+	timerTrayID     = 102
+	menuCapture     = 1001
+	menuToggle      = 1002
+	menuGather      = 1010
+	menuClearAll    = 1003
+	menuWatchClip   = 1004
+	menuChangeHK    = 1005
+	menuOpenDir     = 1006
+	menuOpenCfg     = 1007
+	menuAutostart   = 1008
+	menuExit        = 1009
+	menuRecord      = 1011
+	menuChangeRecHK = 1012
+	menuOpenRecDir  = 1013
+	menuPresetBase  = 1100
 )
 
 var (
@@ -51,7 +60,13 @@ const (
 	runRegValName   = "DekShot"
 )
 
-// App owns the host message window, tray icon, global hotkey, clipboard listener, and DeckManager.
+type gifDoneResult struct {
+	Shot    *ShotItem
+	GIFPath string
+	Err     error
+}
+
+// App owns the host message window, tray icon, global hotkeys, clipboard listener, recorder, and DeckManager.
 type App struct {
 	cfg           config.Config
 	cfgPath       string
@@ -60,8 +75,11 @@ type App struct {
 	trayAdded     bool
 	taskbarMsg    uint32
 	deck          *DeckManager
+	rec           *RecorderSession
 	capturing     bool
 	ignoreClipSeq uint32
+	gifMu         sync.Mutex
+	gifResults    []gifDoneResult
 }
 
 var (
@@ -70,7 +88,7 @@ var (
 )
 
 // RunApp launches the DekShot tray application and blocks on the Win32 message loop.
-func RunApp(cfg config.Config, cfgPath string, captureNow bool) error {
+func RunApp(cfg config.Config, cfgPath string, captureNow, recordNow bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -145,6 +163,8 @@ func RunApp(cfg config.Config, cfgPath string, captureNow bool) error {
 
 	if captureNow {
 		_, _, _ = pPostMessageW.Call(hwnd, wmStartCap, 0, 0)
+	} else if recordNow {
+		_, _, _ = pPostMessageW.Call(hwnd, wmStartRec, 0, 0)
 	}
 
 	var m msg
@@ -157,22 +177,36 @@ func RunApp(cfg config.Config, cfgPath string, captureNow bool) error {
 		_, _, _ = pDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 
+	if app.rec != nil {
+		app.rec.requestStop(false)
+		select {
+		case <-app.rec.resultReady:
+		case <-time.After(3 * time.Second):
+		}
+		app.rec.destroyWindows()
+		app.rec = nil
+	}
 	app.removeTrayIcon()
 	_, _, _ = pUnregisterHotKey.Call(hwnd, hotkeyID)
+	_, _, _ = pUnregisterHotKey.Call(hwnd, recHotkeyID)
 	_, _, _ = pRemoveClipboardListener.Call(hwnd)
 	return nil
 }
 
 func (a *App) registerConfiguredHotkey() {
 	_, _, _ = pUnregisterHotKey.Call(a.hostHWND, hotkeyID)
-	if config.IsHotkeyDisabled(a.cfg.Hotkey) {
-		return
+	if !config.IsHotkeyDisabled(a.cfg.Hotkey) {
+		if mods, vk, err := config.ParseHotkey(a.cfg.Hotkey); err == nil {
+			_, _, _ = pRegisterHotKey.Call(a.hostHWND, hotkeyID, uintptr(mods|config.ModNoRepeat), uintptr(vk))
+		}
 	}
-	mods, vk, err := config.ParseHotkey(a.cfg.Hotkey)
-	if err != nil {
-		return
+
+	_, _, _ = pUnregisterHotKey.Call(a.hostHWND, recHotkeyID)
+	if !config.IsHotkeyDisabled(a.cfg.RecordHotkey) {
+		if mods, vk, err := config.ParseHotkey(a.cfg.RecordHotkey); err == nil {
+			_, _, _ = pRegisterHotKey.Call(a.hostHWND, recHotkeyID, uintptr(mods|config.ModNoRepeat), uintptr(vk))
+		}
 	}
-	_, _, _ = pRegisterHotKey.Call(a.hostHWND, hotkeyID, uintptr(mods|config.ModNoRepeat), uintptr(vk))
 }
 
 func (a *App) syncTrayIcon() {
@@ -185,8 +219,12 @@ func (a *App) syncTrayIcon() {
 	nid.HIcon = a.trayIcon
 
 	tip := "DekShot"
-	if !config.IsHotkeyDisabled(a.cfg.Hotkey) {
+	if !config.IsHotkeyDisabled(a.cfg.Hotkey) && !config.IsHotkeyDisabled(a.cfg.RecordHotkey) {
+		tip = fmt.Sprintf("DekShot (%s · Rec %s)", a.cfg.Hotkey, a.cfg.RecordHotkey)
+	} else if !config.IsHotkeyDisabled(a.cfg.Hotkey) {
 		tip = fmt.Sprintf("DekShot (%s)", a.cfg.Hotkey)
+	} else if !config.IsHotkeyDisabled(a.cfg.RecordHotkey) {
+		tip = fmt.Sprintf("DekShot (Rec %s)", a.cfg.RecordHotkey)
 	}
 	u16, _ := syscall.UTF16FromString(tip)
 	copy(nid.SzTip[:], u16)
@@ -222,7 +260,7 @@ func (a *App) triggerCapture() {
 
 	// Reload config if user edited config.json on disk.
 	if fresh, err := config.LoadOrCreate(a.cfgPath); err == nil {
-		if fresh.Hotkey != a.cfg.Hotkey {
+		if fresh.Hotkey != a.cfg.Hotkey || fresh.RecordHotkey != a.cfg.RecordHotkey {
 			a.cfg = fresh
 			a.registerConfiguredHotkey()
 			a.syncTrayIcon()
@@ -242,6 +280,81 @@ func (a *App) triggerCapture() {
 	}
 }
 
+func (a *App) triggerRecord() {
+	if a.rec != nil {
+		a.rec.requestStop(false)
+		return
+	}
+	if a.capturing {
+		return
+	}
+	a.capturing = true
+	defer func() { a.capturing = false }()
+
+	if fresh, err := config.LoadOrCreate(a.cfgPath); err == nil {
+		if fresh.Hotkey != a.cfg.Hotkey || fresh.RecordHotkey != a.cfg.RecordHotkey {
+			a.cfg = fresh
+			a.registerConfiguredHotkey()
+			a.syncTrayIcon()
+		} else {
+			a.cfg = fresh
+		}
+	}
+
+	absRect, targetHWND, ok, err := RunRecordRegionOverlay(a.hostHWND)
+	if err != nil || !ok {
+		return
+	}
+	rec, err := newRecorderSession(a, absRect, targetHWND)
+	if err != nil {
+		showFatalErrorBox("DekShot Recording Error", err.Error())
+		return
+	}
+	a.rec = rec
+}
+
+func (a *App) enqueueGIFResult(res gifDoneResult) {
+	a.gifMu.Lock()
+	a.gifResults = append(a.gifResults, res)
+	a.gifMu.Unlock()
+	if a.hostHWND != 0 {
+		_, _, _ = pPostMessageW.Call(a.hostHWND, wmGifDone, 0, 0)
+	}
+}
+
+func (a *App) handleGIFDone() {
+	a.gifMu.Lock()
+	items := a.gifResults
+	a.gifResults = nil
+	a.gifMu.Unlock()
+
+	for _, it := range items {
+		alive := false
+		for _, s := range a.deck.shots {
+			if s == it.Shot {
+				alive = true
+				break
+			}
+		}
+		if !alive {
+			continue
+		}
+		it.Shot.GIFExporting = false
+		if it.Err != nil {
+			it.Shot.ToastText = "GIF Failed"
+			it.Shot.ToastUntil = time.Now().Add(1600 * time.Millisecond)
+		} else {
+			it.Shot.GIFPath = it.GIFPath
+			it.Shot.PreferGIF = true
+			it.Shot.ToastText = "GIF Ready!"
+			it.Shot.ToastUntil = time.Now().Add(1500 * time.Millisecond)
+		}
+		a.deck.applyCardWindow(it.Shot)
+		a.deck.applyBarWindow(it.Shot)
+		a.deck.ensureAnimTimer()
+	}
+}
+
 func (a *App) showTrayMenu() {
 	menu, _, _ := pCreatePopupMenu.Call()
 	if menu == 0 {
@@ -254,6 +367,15 @@ func (a *App) showTrayMenu() {
 		capLabel = fmt.Sprintf("New Screenshot (%s)", a.cfg.Hotkey)
 	}
 	_, _, _ = pAppendMenuW.Call(menu, mfString, menuCapture, uintptr(unsafe.Pointer(utf16Ptr(capLabel))))
+
+	recLabel := "Record Screen"
+	if a.rec != nil {
+		recLabel = "Stop Recording"
+	}
+	if !config.IsHotkeyDisabled(a.cfg.RecordHotkey) {
+		recLabel = fmt.Sprintf("%s (%s)", recLabel, a.cfg.RecordHotkey)
+	}
+	_, _, _ = pAppendMenuW.Call(menu, mfString, menuRecord, uintptr(unsafe.Pointer(utf16Ptr(recLabel))))
 
 	stackedCount := len(a.deck.stackedShots())
 	if stackedCount >= 2 {
@@ -288,8 +410,10 @@ func (a *App) showTrayMenu() {
 		watchFlags |= mfChecked
 	}
 	_, _, _ = pAppendMenuW.Call(menu, watchFlags, menuWatchClip, uintptr(unsafe.Pointer(utf16Ptr("Auto-Catch Win+Shift+S"))))
-	_, _, _ = pAppendMenuW.Call(menu, mfString, menuChangeHK, uintptr(unsafe.Pointer(utf16Ptr("Change Hotkey..."))))
+	_, _, _ = pAppendMenuW.Call(menu, mfString, menuChangeHK, uintptr(unsafe.Pointer(utf16Ptr("Change Screenshot Hotkey..."))))
+	_, _, _ = pAppendMenuW.Call(menu, mfString, menuChangeRecHK, uintptr(unsafe.Pointer(utf16Ptr("Change Record Hotkey..."))))
 	_, _, _ = pAppendMenuW.Call(menu, mfString, menuOpenDir, uintptr(unsafe.Pointer(utf16Ptr("Open Screenshots Folder"))))
+	_, _, _ = pAppendMenuW.Call(menu, mfString, menuOpenRecDir, uintptr(unsafe.Pointer(utf16Ptr("Open Recordings Folder"))))
 	_, _, _ = pAppendMenuW.Call(menu, mfString, menuOpenCfg, uintptr(unsafe.Pointer(utf16Ptr("Open config.json"))))
 
 	autoFlags := uintptr(mfString)
@@ -323,11 +447,36 @@ func hostWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 	case wmHotKey:
 		if wParam == hotkeyID {
 			a.triggerCapture()
+		} else if wParam == recHotkeyID {
+			a.triggerRecord()
 		}
 		return 0
 
 	case wmStartCap:
 		a.triggerCapture()
+		return 0
+
+	case wmStartRec:
+		a.triggerRecord()
+		return 0
+
+	case wmRecordDone:
+		if a.rec != nil {
+			res := <-a.rec.resultReady
+			a.rec.destroyWindows()
+			a.rec = nil
+			if !res.Canceled {
+				if res.Err != nil {
+					showFatalErrorBox("DekShot Recording Error", res.Err.Error())
+				} else if res.FirstFrame != nil {
+					a.deck.AddVideoRecording(res.OutPath, res.FirstFrame, res.Duration)
+				}
+			}
+		}
+		return 0
+
+	case wmGifDone:
+		a.handleGIFDone()
 		return 0
 
 	case wmClipboardUpd:
@@ -376,6 +525,8 @@ func hostWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 		switch {
 		case cmd == menuCapture:
 			a.triggerCapture()
+		case cmd == menuRecord:
+			a.triggerRecord()
 		case cmd == menuToggle:
 			a.deck.toggleExpand()
 		case cmd == menuGather:
@@ -397,9 +548,23 @@ func hostWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 				a.registerConfiguredHotkey()
 				a.syncTrayIcon()
 			}
+		case cmd == menuChangeRecHK:
+			if newSpec, ok := RunHotkeyDialog(a.cfg.RecordHotkey); ok {
+				a.cfg.RecordHotkey = newSpec
+				_ = config.Save(a.cfgPath, a.cfg)
+				a.registerConfiguredHotkey()
+				a.syncTrayIcon()
+			}
 		case cmd == menuOpenDir:
 			_ = os.MkdirAll(a.cfg.SaveDir, 0o755)
 			_, _, _ = pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("open"))), uintptr(unsafe.Pointer(utf16Ptr(a.cfg.SaveDir))), 0, 0, swShow)
+		case cmd == menuOpenRecDir:
+			recDir := a.cfg.RecordSaveDir
+			if recDir == "" {
+				recDir = a.cfg.SaveDir
+			}
+			_ = os.MkdirAll(recDir, 0o755)
+			_, _, _ = pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("open"))), uintptr(unsafe.Pointer(utf16Ptr(recDir))), 0, 0, swShow)
 		case cmd == menuOpenCfg:
 			_ = config.Save(a.cfgPath, a.cfg)
 			_, _, _ = pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("open"))), uintptr(unsafe.Pointer(utf16Ptr(a.cfgPath))), 0, 0, swShow)

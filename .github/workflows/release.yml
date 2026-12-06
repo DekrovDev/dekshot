@@ -57,9 +57,10 @@ jobs:
           $notes = @(
             "## DekShot $tag (Windows x64)"
             ""
-            "- **Portable single executable:** download ${bt}dekshot.exe${bt} and run it directly (no installer, no Go, no external runtime)."
-            "- **Default hotkey:** ${bt}Ctrl+Shift+X${bt} (plus automatic ${bt}Win+Shift+S${bt} clipboard capture; configurable in tray -> ${bt}Change Hotkey...${bt})."
-            "- **Controls:** hover edges for the adaptive movable drag grip, drag the screenshot into any app, hover bottom for ${bt}Copy${bt} / ${bt}Style${bt} / ${bt}Blur${bt} / ${bt}Save${bt} / ${bt}To Stack${bt} / ${bt}Close${bt}, resize from any of the 4 corners or mouse wheel."
+            "- **Portable single executable:** download ${bt}dekshot.exe${bt} and run it directly (no installer, no ${bt}ffmpeg${bt}, no Go toolchain)."
+            "- **Screen Recording (${bt}Ctrl+Shift+R${bt}):** native Windows Media Foundation H.264 MP4 + AAC audio (system loopback + mic with live Ghost mute controls) + 1-click pure-Go animated GIF export, drag-and-drop / ${bt}CF_HDROP${bt} file copy."
+            "- **Follow Window:** isolates and tracks a selected window across moves and resizes via ${bt}Windows.Graphics.Capture${bt} (+ ${bt}PrintWindow${bt} fallback) while hiding the red frame and Ghost recording controls via ${bt}WDA_EXCLUDEFROMCAPTURE${bt}."
+            "- **Sticky Screenshots (${bt}Ctrl+Shift+X${bt} / ${bt}Win+Shift+S${bt}):** smart DWM window snap, corner stack dock, adaptive outside drag grip, ${bt}Blur${bt} redaction, and 1-click Ghost styling."
           ) -join "`n"
           $notes | Set-Content -LiteralPath dist/RELEASE_NOTES.md -Encoding UTF8
           gh release create $tag dist/dekshot.exe dist/SHA256SUMS.txt --verify-tag --title "DekShot $tag" --notes-file dist/RELEASE_NOTES.md

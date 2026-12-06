@@ -91,9 +91,14 @@ func computeCardLayout(rendered *image.NRGBA, cardWidth int, scale float64) card
 	}
 }
 
-// computeActionBarLayout builds the standalone floating Ghost UI toolbar pill that lives outside below the screenshot.
-func computeActionBarLayout(scale float64, showDockBtn bool) barLayout {
-	btnIDs := []string{"copy", "style", "blur", "save"}
+// computeActionBarLayout builds the standalone floating Ghost UI toolbar pill that lives outside below the card.
+func computeActionBarLayout(scale float64, showDockBtn bool, isVideo bool) barLayout {
+	var btnIDs []string
+	if isVideo {
+		btnIDs = []string{"copy", "gif", "open"}
+	} else {
+		btnIDs = []string{"copy", "style", "blur", "save"}
+	}
 	if showDockBtn {
 		btnIDs = append(btnIDs, "dock")
 	}
@@ -350,6 +355,24 @@ func renderCardBitmap(
 	}
 	blitNRGBA(canvas, shot.Preview, layout.ImageArea.Min)
 
+	if badge := shot.mediaBadge(); badge != "" {
+		bw := minIntWin(layout.ImageArea.Dx()-8, int(math.Round(float64(len(badge)*6+14)*scale)))
+		bh := maxIntWin(14, int(math.Round(16*scale)))
+		bx := layout.ImageArea.Max.X - bw - maxIntWin(4, int(math.Round(5*scale)))
+		by := layout.ImageArea.Max.Y - bh - maxIntWin(4, int(math.Round(5*scale)))
+		if bx >= layout.ImageArea.Min.X+2 && by >= layout.ImageArea.Min.Y+2 {
+			br := image.Rect(bx, by, bx+bw, by+bh)
+			drawRoundedPanel(canvas, br, 6*scale, color.NRGBA{R: 16, G: 16, B: 20, A: 215}, color.NRGBA{R: 255, G: 255, B: 255, A: 48})
+			dotCol := color.NRGBA{R: 248, G: 113, B: 113, A: 255}
+			if shot.PreferGIF && shot.GIFPath != "" {
+				dotCol = color.NRGBA{R: 74, G: 222, B: 128, A: 255}
+			}
+			drawAADot(canvas, float64(br.Min.X)+7*scale, float64(br.Min.Y+br.Max.Y)*0.5, 2.3*scale, dotCol)
+			txtR := image.Rect(br.Min.X+int(math.Round(10*scale)), br.Min.Y, br.Max.X-2, br.Max.Y)
+			DrawTextNRGBA(canvas, badge, txtR, maxIntWin(9, int(math.Round(9.5*scale))), true, color.NRGBA{R: 244, G: 244, B: 245, A: 255}, false)
+		}
+	}
+
 	if rimReveal > 0.02 {
 		// Subtle 0.8px rim around the screenshot edge (never thick) + 4 tiny corner resize dots
 		rimRect := image.Rect(layout.ImageArea.Min.X-1, layout.ImageArea.Min.Y-1, layout.ImageArea.Max.X+1, layout.ImageArea.Max.Y+1)
@@ -410,13 +433,27 @@ func renderActionBarBitmap(shot *ShotItem, bl barLayout, scale float64, reveal f
 	if tip == "" && barA > 0.35 {
 		switch hoverBtn {
 		case "copy":
-			tip = "Copy"
+			if shot.VideoPath != "" {
+				tip = "Copy File"
+			} else {
+				tip = "Copy"
+			}
 		case "style":
 			tip = shot.Opts.Preset.Label()
 		case "blur":
 			tip = "Blur"
 		case "save":
 			tip = "Save"
+		case "gif":
+			if shot.GIFExporting {
+				tip = "Saving GIF"
+			} else if shot.GIFPath != "" && shot.PreferGIF {
+				tip = "Use MP4"
+			} else {
+				tip = "GIF"
+			}
+		case "open":
+			tip = "Play"
 		case "dock":
 			tip = "To Stack"
 		case "close":
@@ -478,6 +515,16 @@ func drawButtonIcon(dst *image.NRGBA, id string, r image.Rectangle, scale float6
 		drawAALine(dst, cx-u*0.55, cy-u*0.15, cx, cy+u*0.4, lw, c)
 		drawAALine(dst, cx+u*0.55, cy-u*0.15, cx, cy+u*0.4, lw, c)
 		drawAALine(dst, cx-u*0.85, cy+u*0.8, cx+u*0.85, cy+u*0.8, lw, c)
+	case "gif":
+		// Compact looping film / GIF frame icon
+		drawAAStrokeRect(dst, cx-u*0.95, cy-u*0.72, cx+u*0.95, cy+u*0.72, lw, c)
+		drawAALine(dst, cx-u*0.35, cy-u*0.72, cx-u*0.35, cy+u*0.72, lw*0.85, c)
+		drawAALine(dst, cx+u*0.35, cy-u*0.72, cx+u*0.35, cy+u*0.72, lw*0.85, c)
+	case "open":
+		// Crisp right-pointing Play triangle
+		drawAALine(dst, cx-u*0.45, cy-u*0.75, cx-u*0.45, cy+u*0.75, lw, c)
+		drawAALine(dst, cx-u*0.45, cy-u*0.75, cx+u*0.75, cy, lw, c)
+		drawAALine(dst, cx-u*0.45, cy+u*0.75, cx+u*0.75, cy, lw, c)
 	case "dock":
 		drawAAStrokeRect(dst, cx-u*0.1, cy-u*0.1, cx+u*0.95, cy+u*0.95, lw, c)
 		drawAALine(dst, cx-u*0.9, cy-u*0.9, cx+u*0.2, cy+u*0.2, lw, c)

@@ -12,47 +12,67 @@ import (
 
 const headerComment = `# DekShot config.
 # hotkey examples: "Ctrl+Shift+X", "Alt+Shift+S", "PrintScreen", "F9", or "none" to disable.
+# record_hotkey examples: "Ctrl+Shift+R", "Alt+Shift+R", "F10", or "none" to disable.
 # default_preset: "crisp" | "card" | "frame" | "glow" | "raw"
 # aspect_ratio: "auto" | "16:9" | "4:3" | "1:1"
 `
 
 // Config stores persistent user settings for DekShot.
 type Config struct {
-	Hotkey          string `json:"hotkey"`
-	WatchClipboard  bool   `json:"watch_clipboard"`
-	DefaultPreset   string `json:"default_preset"`
-	SaveDir         string `json:"save_dir"`
-	CardWidth       int    `json:"card_width"`
-	Padding         int    `json:"padding"`
-	BorderRadius    int    `json:"border_radius"`
-	BorderWidth     int    `json:"border_width"`
-	BorderColor     string `json:"border_color"`
-	GradientStart   string `json:"gradient_start"`
-	GradientEnd     string `json:"gradient_end"`
-	AspectRatio     string `json:"aspect_ratio"`
-	AutoCopyCapture bool   `json:"auto_copy_capture"`
+	Hotkey           string `json:"hotkey"`
+	RecordHotkey     string `json:"record_hotkey"`
+	WatchClipboard   bool   `json:"watch_clipboard"`
+	DefaultPreset    string `json:"default_preset"`
+	SaveDir          string `json:"save_dir"`
+	RecordSaveDir    string `json:"record_save_dir"`
+	RecordFPS         int    `json:"record_fps"`
+	RecordBitrateKbps int    `json:"record_bitrate_kbps"`
+	RecordGIFFPS      int    `json:"record_gif_fps"`
+	RecordGIFWidth    int    `json:"record_gif_width"`
+	RecordShowCursor  bool   `json:"record_show_cursor"`
+	RecordSystemAudio bool   `json:"record_system_audio"`
+	RecordMicAudio    bool   `json:"record_mic_audio"`
+	CardWidth         int    `json:"card_width"`
+	Padding          int    `json:"padding"`
+	BorderRadius     int    `json:"border_radius"`
+	BorderWidth      int    `json:"border_width"`
+	BorderColor      string `json:"border_color"`
+	GradientStart    string `json:"gradient_start"`
+	GradientEnd      string `json:"gradient_end"`
+	AspectRatio      string `json:"aspect_ratio"`
+	AutoCopyCapture  bool   `json:"auto_copy_capture"`
 }
 
 // DefaultConfig returns sensible out-of-the-box settings.
 func DefaultConfig() Config {
 	saveDir := "DekShot"
+	recSaveDir := "DekShot"
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		saveDir = filepath.Join(home, "Pictures", "DekShot")
+		recSaveDir = filepath.Join(home, "Videos", "DekShot")
 	}
 	return Config{
-		Hotkey:          "Ctrl+Shift+X",
-		WatchClipboard:  true,
-		DefaultPreset:   "crisp",
-		SaveDir:         saveDir,
-		CardWidth:       175,
-		Padding:         32,
-		BorderRadius:    12,
-		BorderWidth:     1,
-		BorderColor:     "#D4D4D8",
-		GradientStart:   "#18181B",
-		GradientEnd:     "#27272A",
-		AspectRatio:     "auto",
-		AutoCopyCapture: false,
+		Hotkey:           "Ctrl+Shift+X",
+		RecordHotkey:     "Ctrl+Shift+R",
+		WatchClipboard:   true,
+		DefaultPreset:    "crisp",
+		SaveDir:          saveDir,
+		RecordSaveDir:    recSaveDir,
+		RecordFPS:        30,
+		RecordGIFFPS:     12,
+		RecordGIFWidth:    800,
+		RecordShowCursor:  true,
+		RecordSystemAudio: true,
+		RecordMicAudio:    true,
+		CardWidth:         175,
+		Padding:          32,
+		BorderRadius:     12,
+		BorderWidth:      1,
+		BorderColor:      "#D4D4D8",
+		GradientStart:    "#18181B",
+		GradientEnd:      "#27272A",
+		AspectRatio:      "auto",
+		AutoCopyCapture:  false,
 	}
 }
 
@@ -132,6 +152,24 @@ func normalize(cfg Config) Config {
 	}
 	if cfg.SaveDir == "" {
 		cfg.SaveDir = def.SaveDir
+	}
+	if cfg.RecordHotkey == "" {
+		cfg.RecordHotkey = def.RecordHotkey
+	}
+	if cfg.RecordSaveDir == "" {
+		cfg.RecordSaveDir = def.RecordSaveDir
+	}
+	if cfg.RecordFPS < 10 || cfg.RecordFPS > 60 {
+		cfg.RecordFPS = def.RecordFPS
+	}
+	if cfg.RecordBitrateKbps < 0 || cfg.RecordBitrateKbps > 50000 {
+		cfg.RecordBitrateKbps = 0
+	}
+	if cfg.RecordGIFFPS < 5 || cfg.RecordGIFFPS > 24 {
+		cfg.RecordGIFFPS = def.RecordGIFFPS
+	}
+	if cfg.RecordGIFWidth < 240 || cfg.RecordGIFWidth > 1920 {
+		cfg.RecordGIFWidth = def.RecordGIFWidth
 	}
 	if cfg.CardWidth < 100 || cfg.CardWidth > 680 {
 		cfg.CardWidth = def.CardWidth

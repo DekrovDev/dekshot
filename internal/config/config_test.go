@@ -49,7 +49,7 @@ func TestLoadOrCreateAndZeroRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrCreate missing: %v", err)
 	}
-	if cfg.Hotkey != "Ctrl+Shift+X" || cfg.DefaultPreset != "crisp" {
+	if cfg.Hotkey != "Ctrl+Shift+X" || cfg.RecordHotkey != "Ctrl+Shift+R" || cfg.DefaultPreset != "crisp" || cfg.RecordFPS != 30 || !cfg.RecordShowCursor || !cfg.RecordSystemAudio || !cfg.RecordMicAudio {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 

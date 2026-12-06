@@ -409,6 +409,14 @@ func StartImageDrag(img *image.NRGBA, prefix string) bool {
 	}
 	_ = f.Close()
 
+	return StartFileDrag(path)
+}
+
+// StartFileDrag initiates a synchronous OLE DoDragDrop carrying an existing file on disk via CF_HDROP.
+func StartFileDrag(filePath string) bool {
+	if filePath == "" {
+		return false
+	}
 	initCOMVtables()
 	var pinner runtime.Pinner
 	defer pinner.Unpin()
@@ -420,7 +428,7 @@ func StartImageDrag(img *image.NRGBA, prefix string) bool {
 		Tymed:    tymedHGlobal,
 	}
 	ds := &comDropSource{vtbl: &dsVtbl, refCnt: 1}
-	do := &comDataObject{vtbl: &doVtbl, refCnt: 1, filePath: path, fmt: fmtEtc, pinner: &pinner}
+	do := &comDataObject{vtbl: &doVtbl, refCnt: 1, filePath: filePath, fmt: fmtEtc, pinner: &pinner}
 
 	pinner.Pin(&dsVtbl)
 	pinner.Pin(&efVtbl)

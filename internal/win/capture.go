@@ -111,12 +111,8 @@ func EnumVisibleWindows(excludeHWND uintptr) []WindowTarget {
 			return 1
 		}
 
-		var r rect
-		hr, _, _ := pDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
-		if hr != 0 {
-			_, _, _ = pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
-		}
-		if r.Right-r.Left < 40 || r.Bottom-r.Top < 40 {
+		r, ok := getWindowExtendedBounds(hwnd)
+		if !ok || r.Right-r.Left < 40 || r.Bottom-r.Top < 40 {
 			return 1
 		}
 		// Skip full-screen invisible hosts like Program Manager if desired; keep named windows or sizable ones.
@@ -133,6 +129,22 @@ func EnumVisibleWindows(excludeHWND uintptr) []WindowTarget {
 	})
 	_, _, _ = pEnumWindows.Call(cb, 0)
 	return targets
+}
+
+// getWindowExtendedBounds returns the visible frame rectangle of hwnd using DWM extended bounds (excluding Windows drop-shadow).
+func getWindowExtendedBounds(hwnd uintptr) (rect, bool) {
+	if hwnd == 0 {
+		return rect{}, false
+	}
+	var r rect
+	hr, _, _ := pDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
+	if hr != 0 {
+		ok, _, _ := pGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+		if ok == 0 {
+			return rect{}, false
+		}
+	}
+	return r, true
 }
 
 func readWindowTitle(hwnd uintptr) string {

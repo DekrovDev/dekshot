@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/DekrovDev/dekshot/internal/config"
+	"github.com/DekrovDev/dekshot/internal/record"
 	"github.com/DekrovDev/dekshot/internal/render"
 )
 
@@ -35,15 +36,18 @@ type cardRenderKey struct {
 	RimBucket   int // quantized rim alpha (0..16) to keep fades fast and crisp
 	HoverCorner string
 	PreviewPtr  uintptr
+	MediaBadge  string
 }
 
 type barRenderKey struct {
-	W         int
-	H         int
-	HoverBtn  string
-	ToastText string
-	Detached  bool
-	Preset    render.Preset
+	W            int
+	H            int
+	HoverBtn     string
+	ToastText    string
+	Detached     bool
+	Preset       render.Preset
+	PreferGIF    bool
+	GIFExporting bool
 }
 
 type dockRenderKey struct {
@@ -61,15 +65,20 @@ type gripRenderKey struct {
 	Hovered bool
 }
 
-// ShotItem represents a single sticky screenshot with cached GDI surfaces for silky 60fps animations.
+// ShotItem represents a single sticky screenshot or video recording card with cached GDI surfaces.
 type ShotItem struct {
-	ID          int
-	Raw         *image.NRGBA
-	Rendered    *image.NRGBA
-	ThumbBase   *image.NRGBA // capped <=720px so live resize & preview stay sub-millisecond
-	Preview     *image.NRGBA
-	Opts        render.Options
-	CustomWidth int
+	ID           int
+	Raw          *image.NRGBA
+	Rendered     *image.NRGBA
+	ThumbBase    *image.NRGBA // capped <=720px so live resize & preview stay sub-millisecond
+	Preview      *image.NRGBA
+	Opts         render.Options
+	CustomWidth  int
+	VideoPath    string
+	GIFPath      string
+	PreferGIF    bool
+	GIFExporting bool
+	DurationText string
 
 	HWND       uintptr
 	BarHWND    uintptr
@@ -119,6 +128,28 @@ type ShotItem struct {
 func (s *ShotItem) freeResources() {
 	s.CardDIB.free()
 	s.BarDIB.free()
+}
+
+// ActiveMediaPath returns the active recorded file (.gif if exported & selected, otherwise .mp4).
+func (s *ShotItem) ActiveMediaPath() string {
+	if s.PreferGIF && s.GIFPath != "" {
+		return s.GIFPath
+	}
+	return s.VideoPath
+}
+
+func (s *ShotItem) mediaBadge() string {
+	if s.VideoPath == "" {
+		return ""
+	}
+	tag := "MP4"
+	if s.PreferGIF && s.GIFPath != "" {
+		tag = "GIF"
+	}
+	if s.DurationText != "" {
+		return tag + " " + s.DurationText
+	}
+	return tag
 }
 
 // DeckManager manages all sticky screenshots, the corner dock badge, and the movable Ghost drag grip.
@@ -273,6 +304,18 @@ func buildThumbBase(rendered *image.NRGBA) *image.NRGBA {
 
 // AddShot registers a new screenshot and triggers the single-card or corner-dock transition.
 func (dm *DeckManager) AddShot(raw *image.NRGBA) {
+	dm.addCardItem(raw, "", 0)
+}
+
+// AddVideoRecording pins a completed MP4 screen recording (with first-frame thumbnail) onto the DekShot deck.
+func (dm *DeckManager) AddVideoRecording(videoPath string, thumb *image.NRGBA, dur time.Duration) {
+	if videoPath == "" || thumb == nil {
+		return
+	}
+	dm.addCardItem(thumb, videoPath, dur)
+}
+
+func (dm *DeckManager) addCardItem(raw *image.NRGBA, videoPath string, dur time.Duration) {
 	if raw == nil {
 		return
 	}
@@ -283,7 +326,8 @@ func (dm *DeckManager) AddShot(raw *image.NRGBA) {
 	rendered := render.Render(raw, opts)
 	cardW := dm.defaultCardWidth()
 	layout := computeCardLayout(rendered, cardW, scale)
-	bLayout := computeActionBarLayout(scale, false)
+	isVideo := videoPath != ""
+	bLayout := computeActionBarLayout(scale, false, isVideo)
 
 	hwnd, _, _ := pCreateWindowExW.Call(
 		wsExTopmost|wsExToolWin|wsExLayered|wsExNoActivate,
@@ -311,24 +355,37 @@ func (dm *DeckManager) AddShot(raw *image.NRGBA) {
 	startX := float64(int(work.Right) - layout.Width - margin)
 	startY := float64(int(work.Bottom) - layout.Height - margin - barReserve + int(math.Round(20*scale)))
 
+	durText := ""
+	toast := ""
+	var toastUntil time.Time
+	if isVideo {
+		durText = formatRecDuration(dur)
+		toast = "Saved MP4"
+		toastUntil = time.Now().Add(1500 * time.Millisecond)
+	}
+
 	item := &ShotItem{
-		ID:          dm.nextID,
-		Raw:         raw,
-		Rendered:    rendered,
-		ThumbBase:   buildThumbBase(rendered),
-		Opts:        opts,
-		CustomWidth: cardW,
-		HWND:        hwnd,
-		BarHWND:     barHWND,
-		Layout:      layout,
-		BarLayout:   bLayout,
-		Scale:       scale,
-		CurX:        startX,
-		CurY:        startY,
-		TargetX:     startX,
-		TargetY:     startY - float64(int(math.Round(20*scale))),
-		CurAlpha:    0,
-		TargetA:     255,
+		ID:           dm.nextID,
+		Raw:          raw,
+		Rendered:     rendered,
+		ThumbBase:    buildThumbBase(rendered),
+		Opts:         opts,
+		CustomWidth:  cardW,
+		VideoPath:    videoPath,
+		DurationText: durText,
+		ToastText:    toast,
+		ToastUntil:   toastUntil,
+		HWND:         hwnd,
+		BarHWND:      barHWND,
+		Layout:       layout,
+		BarLayout:    bLayout,
+		Scale:        scale,
+		CurX:         startX,
+		CurY:         startY,
+		TargetX:      startX,
+		TargetY:      startY - float64(int(math.Round(20*scale))),
+		CurAlpha:     0,
+		TargetA:      255,
 	}
 	dm.nextID++
 	dm.shots = append(dm.shots, item)
@@ -407,7 +464,7 @@ func (dm *DeckManager) relayout() {
 
 	for _, s := range dm.shots {
 		s.Layout = computeCardLayout(s.Rendered, s.CustomWidth, s.Scale)
-		s.BarLayout = computeActionBarLayout(s.Scale, s.Detached)
+		s.BarLayout = computeActionBarLayout(s.Scale, s.Detached, s.VideoPath != "")
 		if s.Detached {
 			s.TargetA = 255
 		}
@@ -914,6 +971,7 @@ func (dm *DeckManager) applyCardWindow(s *ShotItem) {
 		RimBucket:   rimBucket,
 		HoverCorner: s.HoverCorner,
 		PreviewPtr:  previewPtr,
+		MediaBadge:  s.mediaBadge(),
 	}
 
 	dibUpdated := false
@@ -988,12 +1046,14 @@ func (dm *DeckManager) applyBarWindow(s *ShotItem) {
 	}
 
 	bk := barRenderKey{
-		W:         s.BarLayout.Width,
-		H:         s.BarLayout.Height,
-		HoverBtn:  s.HoverBtn,
-		ToastText: s.ToastText,
-		Detached:  s.Detached,
-		Preset:    s.Opts.Preset,
+		W:            s.BarLayout.Width,
+		H:            s.BarLayout.Height,
+		HoverBtn:     s.HoverBtn,
+		ToastText:    s.ToastText,
+		Detached:     s.Detached,
+		Preset:       s.Opts.Preset,
+		PreferGIF:    s.PreferGIF,
+		GIFExporting: s.GIFExporting,
 	}
 	dibUpdated := false
 	if bk != s.BarKey || s.BarDIB.memDC == 0 {
@@ -1141,7 +1201,7 @@ func (dm *DeckManager) rerenderShot(s *ShotItem) {
 	s.ThumbBase = buildThumbBase(s.Rendered)
 	s.Preview = nil
 	s.Layout = computeCardLayout(s.Rendered, s.CustomWidth, s.Scale)
-	s.BarLayout = computeActionBarLayout(s.Scale, s.Detached)
+	s.BarLayout = computeActionBarLayout(s.Scale, s.Detached, s.VideoPath != "")
 	if !s.Detached {
 		dm.relayout()
 	}
@@ -1302,6 +1362,22 @@ func (dm *DeckManager) setDefaultPreset(preset render.Preset) {
 }
 
 func (dm *DeckManager) copyShot(s *ShotItem) {
+	if s.VideoPath != "" {
+		media := s.ActiveMediaPath()
+		seq, err := WriteClipboardFile(dm.app.hostHWND, media)
+		if err == nil {
+			dm.app.ignoreClipSeq = seq
+			if s.PreferGIF && s.GIFPath != "" {
+				s.ToastText = "Copied GIF"
+			} else {
+				s.ToastText = "Copied MP4"
+			}
+			s.ToastUntil = time.Now().Add(1300 * time.Millisecond)
+			dm.applyBarWindow(s)
+			dm.ensureAnimTimer()
+		}
+		return
+	}
 	seq, err := WriteClipboardImage(dm.app.hostHWND, s.Rendered)
 	if err == nil {
 		dm.app.ignoreClipSeq = seq
@@ -1359,9 +1435,49 @@ func (dm *DeckManager) handleAction(s *ShotItem, btnID string) {
 		}
 	case "save":
 		dm.saveShot(s)
+	case "gif":
+		dm.exportOrToggleGIF(s)
+	case "open":
+		if p := s.ActiveMediaPath(); p != "" {
+			_, _, _ = pShellExecuteW.Call(0, uintptr(unsafe.Pointer(utf16Ptr("open"))), uintptr(unsafe.Pointer(utf16Ptr(p))), 0, 0, swShow)
+		}
 	case "dock":
 		dm.dockShotBack(s)
 	}
+}
+
+func (dm *DeckManager) exportOrToggleGIF(s *ShotItem) {
+	if s.VideoPath == "" || s.GIFExporting {
+		return
+	}
+	if s.GIFPath != "" {
+		s.PreferGIF = !s.PreferGIF
+		if s.PreferGIF {
+			s.ToastText = "GIF Mode"
+		} else {
+			s.ToastText = "MP4 Mode"
+		}
+		s.ToastUntil = time.Now().Add(1100 * time.Millisecond)
+		dm.applyCardWindow(s)
+		dm.applyBarWindow(s)
+		dm.ensureAnimTimer()
+		return
+	}
+
+	s.GIFExporting = true
+	s.ToastText = "Saving GIF"
+	s.ToastUntil = time.Now().Add(60 * time.Second)
+	dm.applyBarWindow(s)
+	dm.ensureAnimTimer()
+
+	mp4 := s.VideoPath
+	fps := dm.app.cfg.RecordGIFFPS
+	maxW := dm.app.cfg.RecordGIFWidth
+	gifPath := strings.TrimSuffix(mp4, filepath.Ext(mp4)) + ".gif"
+	go func() {
+		err := record.ExportMP4ToGIF(mp4, gifPath, fps, maxW)
+		dm.app.enqueueGIFResult(gifDoneResult{Shot: s, GIFPath: gifPath, Err: err})
+	}()
 }
 
 func hitTestCorner(s *ShotItem, x, y int) string {
@@ -1465,7 +1581,11 @@ func cardWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 				s.DragKind = ""
 				_, _, _ = pReleaseCapture.Call()
 				dm.hideGripImmediate()
-				StartImageDrag(s.Rendered, "DekShot")
+				if s.VideoPath != "" {
+					StartFileDrag(s.ActiveMediaPath())
+				} else {
+					StartImageDrag(s.Rendered, "DekShot")
+				}
 				return 0
 			}
 		}

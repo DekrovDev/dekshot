@@ -5,10 +5,12 @@ package win
 import (
 	"image"
 	"image/color"
+	"runtime"
 	"syscall"
 	"testing"
 	"unsafe"
 
+	"github.com/DekrovDev/dekshot/internal/record"
 	"github.com/DekrovDev/dekshot/internal/render"
 )
 
@@ -43,9 +45,43 @@ func TestCardAndDockRendering(t *testing.T) {
 	opts := render.DefaultOptions()
 	rendered := render.Render(raw, opts)
 	layout := computeCardLayout(rendered, 175, 1.0)
-	barL := computeActionBarLayout(1.0, true)
+	barL := computeActionBarLayout(1.0, true, false)
 	if layout.Width < 100 || layout.ImageArea.Empty() || len(barL.Buttons) != 6 {
 		t.Fatalf("unexpected card/bar layout: card=%+v bar=%+v", layout, barL)
+	}
+
+	videoBarL := computeActionBarLayout(1.0, false, true)
+	if len(videoBarL.Buttons) != 4 || videoBarL.Buttons[1].ID != "gif" || videoBarL.Buttons[2].ID != "open" {
+		t.Fatalf("unexpected video bar layout: %+v", videoBarL)
+	}
+	videoShot := &ShotItem{
+		ID:           2,
+		Raw:          raw,
+		Rendered:     rendered,
+		Opts:         opts,
+		CustomWidth:  175,
+		VideoPath:    "demo.mp4",
+		DurationText: "00:12",
+		Layout:       layout,
+		BarLayout:    videoBarL,
+		Scale:        1.0,
+	}
+	vCardBmp := renderCardBitmap(videoShot, layout, 1.0, 0.0, "")
+	vBarBmp := renderActionBarBitmap(videoShot, videoBarL, 1.0, 1.0, "gif", "")
+	if vCardBmp.Bounds().Dx() != layout.Width || vBarBmp.Bounds().Dx() != videoBarL.Width {
+		t.Fatalf("unexpected video card/bar rendered sizes")
+	}
+	recBarCanvas := image.NewNRGBA(image.Rect(0, 0, 120, 32))
+	for _, id := range []string{"sys", "mic", "pause", "stop", "cancel"} {
+		drawRecBarIcon(recBarCanvas, id, false, false, image.Rect(4, 4, 28, 26), 1.0, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+		drawRecBarIcon(recBarCanvas, id, true, true, image.Rect(34, 4, 58, 26), 1.0, color.NRGBA{R: 156, G: 163, B: 175, A: 200})
+	}
+	vsClamp := rect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
+	if fx, fy := clampFollowOrigin(rect{Left: 250, Top: 120, Right: 950, Bottom: 620}, vsClamp, 700, 500); fx != 250 || fy != 120 {
+		t.Fatalf("unexpected follow coords inside screen: (%d,%d)", fx, fy)
+	}
+	if fx, fy := clampFollowOrigin(rect{Left: 1700, Top: 800, Right: 2400, Bottom: 1300}, vsClamp, 700, 500); fx != 1220 || fy != 580 {
+		t.Fatalf("expected clamped follow coords (1220,580), got (%d,%d)", fx, fy)
 	}
 	if layout.ResizeTL.Empty() || layout.ResizeTR.Empty() || layout.ResizeBL.Empty() || layout.ResizeBR.Empty() {
 		t.Fatalf("expected all 4 corner resize zones, got %+v", layout)
@@ -179,5 +215,143 @@ func TestWin32GDIAndLayeredWindowSmoke(t *testing.T) {
 		t.Fatalf("UpdateLayeredWindow failed: %v", uerr)
 	}
 
+	// Verify SetLayeredWindowAttributes + SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) succeeds on Windows 10/11.
+	wdaHWND, _, wdaErr := pCreateWindowExW.Call(
+		wsExTopmost|wsExToolWin|wsExLayered|wsExNoActivate,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("WDA Test"))),
+		wsPopup,
+		10, 10, 80, 40,
+		0, 0, hInst, 0,
+	)
+	if wdaHWND == 0 {
+		t.Fatalf("CreateWindowExW LWA failed: %v", wdaErr)
+	}
+	defer pDestroyWindow.Call(wdaHWND)
+	_, _, _ = pSetLayeredWindowAttr.Call(wdaHWND, 0x00010001, 240, lwaColorkey|lwaAlpha)
+	_, _, _ = pSetWindowPos.Call(wdaHWND, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoAct|swpShowWin)
+	if !applyExcludeFromCapture(wdaHWND) {
+		t.Fatalf("applyExcludeFromCapture failed on SetLayeredWindowAttributes window")
+	}
+
 	_ = EnumVisibleWindows(hwnd)
+}
+
+func TestWGCWindowIsolationSmoke(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	hInst, _, _ := pGetModuleHandleW.Call(0)
+	cls := utf16Ptr("DekShotTestWGCTarget")
+	wc := wndClassExW{
+		CbSize: uint32(unsafe.Sizeof(wndClassExW{})),
+		LpfnWndProc: syscall.NewCallback(func(h, m, w, l uintptr) uintptr {
+			if m == wmPaint {
+				var ps paintStruct
+				hdc, _, _ := pBeginPaint.Call(h, uintptr(unsafe.Pointer(&ps)))
+				br, _, _ := pCreateSolidBrush.Call(0x001414F0) // bright RED (BGR)
+				r := rect{0, 0, 160, 120}
+				_, _, _ = pFillRect.Call(hdc, uintptr(unsafe.Pointer(&r)), br)
+				_, _, _ = pDeleteObject.Call(br)
+				_, _, _ = pEndPaint.Call(h, uintptr(unsafe.Pointer(&ps)))
+				return 0
+			}
+			r, _, _ := pDefWindowProcW.Call(h, m, w, l)
+			return r
+		}),
+		HInstance:     hInst,
+		LpszClassName: cls,
+	}
+	_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	// Target top-level application window (WS_OVERLAPPEDWINDOW | WS_VISIBLE, matching real desktop apps for WGC)
+	// painted bright RED, then completely covered by a topmost GREEN occluder window.
+	const wsOverlappedWindow = 0x00CF0000
+	target, _, _ := pCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("WGC Target"))),
+		wsOverlappedWindow|wsVisible,
+		80, 80, 240, 180,
+		0, 0, hInst, 0,
+	)
+	if target == 0 {
+		t.Fatal("create target window failed")
+	}
+	defer pDestroyWindow.Call(target)
+	_, _, _ = pInvalidateRect.Call(target, 0, 1)
+	_, _, _ = pUpdateWindow.Call(target)
+	// Also paint synchronously via client DC so PrintWindow/PW_RENDERFULLCONTENT always sees red pixels even in headless test stations.
+	if dc, _, _ := pGetDC.Call(target); dc != 0 {
+		br, _, _ := pCreateSolidBrush.Call(0x001414F0) // bright RED (BGR)
+		r := rect{0, 0, 240, 180}
+		_, _, _ = pFillRect.Call(dc, uintptr(unsafe.Pointer(&r)), br)
+		_, _, _ = pDeleteObject.Call(br)
+		_, _, _ = pReleaseDC.Call(target, dc)
+	}
+
+	// Occluding topmost GREEN window directly on top of target!
+	occluder, _, _ := pCreateWindowExW.Call(
+		wsExTopmost|wsExToolWin|wsExLayered|wsExNoActivate,
+		uintptr(unsafe.Pointer(cls)),
+		uintptr(unsafe.Pointer(utf16Ptr("WGC Occluder"))),
+		wsPopup,
+		60, 60, 280, 220,
+		0, 0, hInst, 0,
+	)
+	if occluder != 0 {
+		defer pDestroyWindow.Call(occluder)
+		greenImg := image.NewNRGBA(image.Rect(0, 0, 280, 220))
+		for i := 0; i < len(greenImg.Pix); i += 4 {
+			greenImg.Pix[i], greenImg.Pix[i+1], greenImg.Pix[i+2], greenImg.Pix[i+3] = 20, 240, 20, 255
+		}
+		var occDIB dibCache
+		defer occDIB.free()
+		occDIB.updateLayered(occluder, greenImg, 60, 60, 255)
+		_, _, _ = pSetWindowPos.Call(occluder, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoAct|swpShowWin)
+	}
+
+	// 1) Always verify PrintWindow fallback captures ONLY the red target window cleanly,
+	// even while completely covered by the topmost green occluder window.
+	sdc, _, _ := pGetDC.Call(0)
+	if sdc == 0 {
+		t.Fatal("GetDC(0) failed")
+	}
+	defer pReleaseDC.Call(0, sdc)
+	var pwCap printWinCapturer
+	defer pwCap.free()
+	dst := make([]byte, 240*180*4)
+	if !pwCap.captureWindow(sdc, target, dst, 240, 180) {
+		t.Fatal("printWinCapturer.captureWindow failed on real top-level window")
+	}
+	off := (90*240 + 120) * 4
+	pb, pg, pr := dst[off], dst[off+1], dst[off+2]
+	if pr < 200 || pg > 50 || pb > 50 {
+		t.Fatalf("PrintWindow expected isolated red target pixel despite topmost green occluder, got BGR=(%d,%d,%d)", pb, pg, pr)
+	}
+
+	// 2) Verify Windows.Graphics.Capture when running inside an active interactive DWM desktop session.
+	shellHWND, _, _ := pGetShellWindow.Call()
+	wcCap, err := record.StartWindowCapture(target, false)
+	if err != nil {
+		if shellHWND == 0 {
+			t.Skipf("non-interactive headless desktop (GetShellWindow==0), WGC live session skipped: %v", err)
+		}
+		t.Fatalf("StartWindowCapture failed on real top-level window: %v", err)
+	}
+	defer wcCap.Stop()
+
+	dstWGC := make([]byte, 240*180*4)
+	got, err := wcCap.ReadFrameBGRA(dstWGC, 240, 180, true)
+	if err != nil {
+		t.Fatalf("ReadFrameBGRA failed: %v", err)
+	}
+	if !got {
+		t.Fatalf("expected WGC initial frame from real window")
+	}
+	// Center pixel (120, 90) MUST be red (target window), NOT green (occluder)!
+	b, g, r := dstWGC[off], dstWGC[off+1], dstWGC[off+2]
+	if r < 200 || g > 50 || b > 50 {
+		t.Fatalf("WGC expected isolated red target pixel despite topmost green occluder, got BGR=(%d,%d,%d)", b, g, r)
+	}
 }
