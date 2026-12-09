@@ -1,41 +1,59 @@
 # DekShot
 
-Lightweight native Windows utility (pure Go + Win32 API, zero runtime dependencies): sticky screenshot cards, **zero-dependency screen recording (MP4 H.264 + 1-click GIF)**, corner stack dock, adaptive movable Ghost drag handle, instant OS Drag-and-Drop into any app, secret redaction/blur, and 1-click styling.
+Ultra-lightweight native Windows screenshot & screen recording utility (pure Go + Win32 API, **`~3 MB` single `.exe`**, **`~1–5 MB` RAM idle**, zero runtime dependencies): sticky screenshot cards, **zero-dependency screen & window recording (MP4 H.264 + AAC + 1-click GIF)**, isolated **Follow Window** capture, corner stack dock, adaptive Ghost drag handles, instant OS Drag-and-Drop into any app, secret redaction/blur, and 1-click styling.
 
 **[Download `dekshot.exe` (Windows x64)](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** · **[All Releases](https://github.com/DekrovDev/dekshot/releases/latest)** · **Links:** https://links.dekrov.com
+
+## Why DekShot? (~5 MB RAM vs. Windows Snipping Tool)
+
+Built directly on Win32, GDI, DWM, WASAPI, Windows Graphics Capture, and Media Foundation — **no Electron, no WebView2, no WinUI 3 runtime, and no external `ffmpeg`**.
+
+| Metric | **DekShot v0.2.1** *(measured on Windows 11)* | **Windows Snipping Tool** *(WinUI 3 reference)* | Advantage |
+| :--- | :--- | :--- | :--- |
+| **Idle / Tray RAM (Working Set)** | **`0.73–4.95 MB`** (`4.95 MB` active tray, `14.62 MB` Private) | `~30–150 MB` (`ScreenClippingHost.exe` background) · `0 MB` only if never opened | **~6–30× less RAM in background** |
+| **Active Capture / Recording UI** | Spikes only during capture/encode, then auto-trims back | `~150–300+ MB` (`SnippingTool.exe` editor/recorder) | **Fractional memory footprint** |
+| **Idle CPU** | **`0%`** (`0.03 s` total on idle tray) | Background WinUI / OCR host overhead | **Zero idle drain** |
+| **Distribution** | **1 portable `.exe` (`3.0 MB` release build)** | AppX (`181` files) + shared Windows App SDK runtimes | **Drop-in portable binary** |
+
+> **Why it stays tiny:** after closing overlays or collapsing cards, DekShot releases temporary capture buffers, compacts runtime memory, and trims its working set — keeping instant hotkey responsiveness and your screenshot stack ready in tray for ~`5 MB`.
 
 ## Quick Start
 
 1. Download the single portable file **[`dekshot.exe`](https://github.com/DekrovDev/dekshot/releases/latest/download/dekshot.exe)** (no installer, no `ffmpeg`, and no Go toolchain required).
 2. Run `dekshot.exe` — an icon appears in the system tray.
-3. Press **`Ctrl+Shift+X`** for a screenshot (or take a standard `Win+Shift+S` shot), or press **`Ctrl+Shift+R`** to record any screen region or monitor to MP4 / GIF.
+3. Press **`Ctrl+Shift+X`** for a screenshot (or take a standard `Win+Shift+S` shot), or press **`Ctrl+Shift+R`** to record any region, monitor, or isolated window to **MP4 / GIF**.
    - Change shortcuts anytime via right-click tray icon → **`Change Screenshot Hotkey...`** / **`Change Record Hotkey...`**.
 
 ## Features
 
-- **Screen Recording (`Ctrl+Shift+R` default, native H.264 MP4 + AAC audio + 1-click GIF):**
-  - Drag any region, click any window (**Follow Window**: isolates the target window via `Windows.Graphics.Capture` with `PrintWindow` fallback so moves, resizes, offscreen drags, and overlapping windows never leak into the video, while the red frame tracks it live), or press **`F`** to record the entire monitor — zero external `ffmpeg` needed (uses native Windows Media Foundation H.264/AAC, WASAPI audio capture, and pure-Go animated GIF).
-  - Floating **Ghost control capsule** (`Timer · System Audio Mute · Mic Mute · Pause/Resume · Stop · Cancel`) and red outline stay visible to you while hidden from capture (`WDA_EXCLUDEFROMCAPTURE`). Toggle system sound or microphone live anytime, and press **`Ctrl+Shift+R`** again to stop.
-  - When stopped, the recording pins as a sticky card with duration badge: **`Copy File`** (`CF_HDROP` to paste directly into Telegram, Discord, or Explorer), 1-click **`GIF`** export & format toggle, **`Play`**, or drag the card directly into any app.
+- **Screen & Window Recording (`Ctrl+Shift+R` default — native H.264 MP4 + AAC audio + 1-click GIF):**
+  - Drag any region, click any window (**Follow Window**: isolates the target window via `Windows.Graphics.Capture` with `PrintWindow` fallback so moves, resizes, offscreen drags, and overlapping windows never leak into the video, while the red frame tracks it live), or press **`F`** to record the entire monitor — zero external `ffmpeg` needed (uses native Windows Media Foundation H.264/AAC, WASAPI loopback + mic audio, and pure-Go animated GIF).
+  - Floating **Ghost control capsule** (`Timer · System Audio Mute · Mic Mute · Pause/Resume · Stop · Cancel`) and recording border stay visible to you while remaining completely invisible in the recording (`WDA_EXCLUDEFROMCAPTURE`). Toggle system sound or microphone live anytime, and press **`Ctrl+Shift+R`** again to stop.
+  - When stopped, the recording pins as a sticky card with a duration badge: **`Copy File`** (`CF_HDROP` to paste directly into Telegram, Discord, or Explorer), 1-click **`GIF`** export & format toggle, **`Play`**, **`Save`**, or drag the card directly into any app.
 
-- **Hotkey screen capture (`Ctrl+Shift+X` default) + automatic `Win+Shift+S` pickup:**
+- **Instant Screen Capture (`Ctrl+Shift+X` default) + Automatic `Win+Shift+S` Pickup:**
   - Instant screen freeze, smart `DWM` window snapping without Windows 11 drop-shadow bleed, and free-region selection across multi-monitor `PerMonitorV2` DPI setups.
-- **Sticky screenshot cards + corner stack dock:**
-  - Idle cards show only the clean screenshot with no permanent clutter and **stay on screen** until you explicitly close them (`×`).
+
+- **Sticky Screenshot Cards + Corner Stack Dock:**
+  - Idle cards show only the clean screenshot with no permanent UI clutter and **stay on screen** until you explicitly close them (`×`).
   - Taking another screenshot smoothly folds the previous one into a compact **DekShot** corner badge with a counter.
-  - Click the badge to smoothly expand all stacked screenshots in the corner; act on every card independently and simultaneously.
+  - Click the badge to smoothly expand all stacked screenshots in the corner and work with every card independently and simultaneously.
   - Return any detached card back into the stack (and reset it to the initial compact width) via **`To Stack`**, dragging it onto the corner badge or another card, or **`Gather All to Stack`** from the tray menu.
-- **Adaptive outside drag grip + instant Drag-and-Drop (Firefox Ghost UI style):**
-  - Approaching any of the 4 edges spawns a single movable Ghost capsule `3px` outside the card at the cursor position to drag the card around (right-click drag also works).
-  - Drag **the screenshot itself** to trigger native Windows OLE Drag-and-Drop (`CF_HDROP`) directly into Telegram, browsers, Figma, Discord, Slack, VS Code, or File Explorer.
+
+- **Adaptive Outside Drag Grip + Instant OS Drag-and-Drop (Firefox Ghost UI style):**
+  - Approaching any of the 4 edges spawns a single movable Ghost capsule `3px` outside the card at the cursor position to reposition the card cleanly (right-click drag also works).
+  - Drag **the screenshot or recording card itself** to trigger native Windows OLE Drag-and-Drop (`CF_HDROP`) directly into Telegram, browsers, Figma, Discord, Slack, VS Code, or File Explorer.
   - Resize smoothly from **any of the 4 corners** or by scrolling the **mouse wheel** over the card.
-- **Floating outside toolbar & 1-click styling (`Crisp`, `Card`, `Frame`, `Glow`, `Raw`):**
+
+- **Floating Outside Toolbar & 1-Click Styling (`Crisp`, `Card`, `Frame`, `Glow`, `Raw`):**
   - The action pill (`Copy`, `Style`, `Blur`, `Save`, `To Stack`, `Close`) floats outside below the screenshot without covering the image.
   - Anti-aliased SDF rounded corners, hairline border, soft shadow, colored frame/glow, or gradient card background with aspect ratio presets (`Auto`, `16:9`, `4:3`, `1:1`).
-- **Secret redaction (`Blur`):**
-  - Draw rectangles to pixelate or blur tokens, passwords, or emails before copying or sharing.
-- **Configurable hotkey:**
-  - Change the shortcut directly from the tray (`Change Hotkey...`) or edit `%APPDATA%\dekshot\config.json` (supports combos like `Ctrl+Shift+X`, `PrintScreen`, `F9`, or `none`).
+
+- **Secret Redaction (`Blur`):**
+  - Draw rectangles directly over tokens, passwords, keys, or emails to pixelate or blur sensitive areas before copying or sharing.
+
+- **Configurable Hotkeys & Ultra-Low Footprint:**
+  - Change screenshot or recording shortcuts directly from the tray (**`Change Screenshot Hotkey...`** / **`Change Record Hotkey...`**) or edit `%APPDATA%\dekshot\config.json` (supports combos like `Ctrl+Shift+X`, `Ctrl+Shift+R`, `PrintScreen`, `F9`, or `none`).
 
 ## Build from Source
 
