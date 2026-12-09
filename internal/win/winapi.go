@@ -25,6 +25,7 @@ var (
 	pGlobalUnlock            = kernel32.NewProc("GlobalUnlock")
 	pGlobalSize              = kernel32.NewProc("GlobalSize")
 	pRtlMoveMemory           = kernel32.NewProc("RtlMoveMemory")
+	pSetProcessWorkingSetSize = kernel32.NewProc("SetProcessWorkingSetSize")
 	pSetProcessDpiCtx        = user32.NewProc("SetProcessDpiAwarenessContext")
 	pSetProcessDPIAware      = user32.NewProc("SetProcessDPIAware")
 	pGetDpiForMonitor        = shcore.NewProc("GetDpiForMonitor")
@@ -109,6 +110,7 @@ var (
 	pIsClipboardFormatAvail  = user32.NewProc("IsClipboardFormatAvailable")
 	pRegisterClipboardFormat = user32.NewProc("RegisterClipboardFormatW")
 	pGetClipboardSeqNum      = user32.NewProc("GetClipboardSequenceNumber")
+	pGetClipboardOwner       = user32.NewProc("GetClipboardOwner")
 	pAddClipboardListener    = user32.NewProc("AddClipboardFormatListener")
 	pRemoveClipboardListener = user32.NewProc("RemoveClipboardFormatListener")
 

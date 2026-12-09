@@ -57,9 +57,9 @@ jobs:
           $notes = @(
             "## DekShot $tag (Windows x64)"
             ""
-            "- **Portable single executable:** download ${bt}dekshot.exe${bt} and run it directly (no installer, no ${bt}ffmpeg${bt}, no Go toolchain)."
-            "- **Screen Recording (${bt}Ctrl+Shift+R${bt}):** native Windows Media Foundation H.264 MP4 + AAC audio (system loopback + mic with live Ghost mute controls) + 1-click pure-Go animated GIF export, drag-and-drop / ${bt}CF_HDROP${bt} file copy."
-            "- **Follow Window:** isolates and tracks a selected window across moves and resizes via ${bt}Windows.Graphics.Capture${bt} (+ ${bt}PrintWindow${bt} fallback) while hiding the red frame and Ghost recording controls via ${bt}WDA_EXCLUDEFROMCAPTURE${bt}."
+            "- **Ultra-Low Tray Footprint (~1–3 MB RAM, ~14 MB Commit):** zero-heap GDI overlay DIBs (${bt}CaptureOverlayDIBs${bt}), ${bt}zlib${bt}-compressed card backing, automatic eviction of collapsed stack caches, tuned Go GC + OS working-set trimming, and fixed Win32 callback leaks."
+            "- **Reliable First-Shot Clipboard Sync:** fixed clipboard close sequence race (${bt}CloseClipboard${bt} before ${bt}GetClipboardSeq${bt}), owner check (${bt}GetClipboardOwner${bt}), and 2-second pixel-digest deduplication so first captures never duplicate into a 2-card stack."
+            "- **Screen Recording (${bt}Ctrl+Shift+R${bt}):** native Windows Media Foundation H.264 MP4 + AAC audio (system loopback + mic with live Ghost mute controls), isolated **Follow Window** (${bt}Windows.Graphics.Capture${bt} + ${bt}PrintWindow${bt} fallback + ${bt}WDA_EXCLUDEFROMCAPTURE${bt}), and 1-click pure-Go animated GIF export."
             "- **Sticky Screenshots (${bt}Ctrl+Shift+X${bt} / ${bt}Win+Shift+S${bt}):** smart DWM window snap, corner stack dock, adaptive outside drag grip, ${bt}Blur${bt} redaction, and 1-click Ghost styling."
           ) -join "`n"
           $notes | Set-Content -LiteralPath dist/RELEASE_NOTES.md -Encoding UTF8

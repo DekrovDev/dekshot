@@ -69,7 +69,13 @@ type gripRenderKey struct {
 type ShotItem struct {
 	ID           int
 	Raw          *image.NRGBA
+	RawZ         []byte // zlib-compressed straight NRGBA backing when Raw is evicted
+	RawW         int
+	RawH         int
+	RawStride    int
 	Rendered     *image.NRGBA
+	RenderW      int
+	RenderH      int
 	ThumbBase    *image.NRGBA // capped <=720px so live resize & preview stay sub-millisecond
 	Preview      *image.NRGBA
 	Opts         render.Options
@@ -125,9 +131,36 @@ type ShotItem struct {
 	LastBarState [4]int32
 }
 
-func (s *ShotItem) freeResources() {
+func (s *ShotItem) freeVisualCaches() {
 	s.CardDIB.free()
 	s.BarDIB.free()
+	s.Preview = nil
+	if len(s.RawZ) > 0 {
+		s.ThumbBase = nil
+		s.Rendered = nil
+	}
+}
+
+func (s *ShotItem) freeResources() {
+	s.freeVisualCaches()
+	s.Raw = nil
+	s.RawZ = nil
+	s.ThumbBase = nil
+	s.Rendered = nil
+	s.Preview = nil
+}
+
+func (s *ShotItem) renderedDims() (int, int) {
+	if s.RenderW > 0 && s.RenderH > 0 {
+		return s.RenderW, s.RenderH
+	}
+	if s.Rendered != nil && s.Rendered.Bounds().Dx() > 0 && s.Rendered.Bounds().Dy() > 0 {
+		return s.Rendered.Bounds().Dx(), s.Rendered.Bounds().Dy()
+	}
+	if s.ThumbBase != nil && s.ThumbBase.Bounds().Dx() > 0 && s.ThumbBase.Bounds().Dy() > 0 {
+		return s.ThumbBase.Bounds().Dx(), s.ThumbBase.Bounds().Dy()
+	}
+	return 160, 100
 }
 
 // ActiveMediaPath returns the active recorded file (.gif if exported & selected, otherwise .mp4).
@@ -236,11 +269,13 @@ func (dm *DeckManager) defaultCardWidth() int {
 	return w
 }
 
+var deckClassInit bool
+
 func (dm *DeckManager) ensureClasses() {
-	if dm.classInit {
+	if deckClassInit {
 		return
 	}
-	dm.classInit = true
+	deckClassInit = true
 	cwc := wndClassExW{
 		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		LpfnWndProc:   syscall.NewCallback(cardWndProc),
@@ -315,19 +350,68 @@ func (dm *DeckManager) AddVideoRecording(videoPath string, thumb *image.NRGBA, d
 	dm.addCardItem(thumb, videoPath, dur)
 }
 
+func (dm *DeckManager) ensureRaw(s *ShotItem) *image.NRGBA {
+	if s.Raw != nil {
+		return s.Raw
+	}
+	if len(s.RawZ) > 0 {
+		return decompressNRGBA(s.RawZ, s.RawW, s.RawH, s.RawStride)
+	}
+	return nil
+}
+
+func (dm *DeckManager) ensureRendered(s *ShotItem) *image.NRGBA {
+	if s.Rendered != nil {
+		return s.Rendered
+	}
+	raw := dm.ensureRaw(s)
+	if raw == nil {
+		return nil
+	}
+	return render.Render(raw, s.Opts)
+}
+
+func (dm *DeckManager) ensureThumbBase(s *ShotItem) *image.NRGBA {
+	if s.ThumbBase != nil {
+		return s.ThumbBase
+	}
+	if s.Rendered != nil {
+		s.ThumbBase = buildThumbBase(s.Rendered)
+		return s.ThumbBase
+	}
+	rendered := dm.ensureRendered(s)
+	if rendered != nil {
+		s.ThumbBase = buildThumbBase(rendered)
+	}
+	return s.ThumbBase
+}
+
 func (dm *DeckManager) addCardItem(raw *image.NRGBA, videoPath string, dur time.Duration) {
 	if raw == nil {
 		return
 	}
 	dm.ensureClasses()
 
+	isVideo := videoPath != ""
+	if isVideo {
+		// Video cards only need a <=720px thumbnail in RAM since playback/sharing uses VideoPath on disk.
+		raw = buildThumbBase(raw)
+	}
+
 	work, scale := MonitorWorkAreaFromPoint(getCursorPos())
 	opts := dm.defaultRenderOpts()
 	rendered := render.Render(raw, opts)
+	rw, rh := rendered.Bounds().Dx(), rendered.Bounds().Dy()
+	thumb := buildThumbBase(rendered)
 	cardW := dm.defaultCardWidth()
-	layout := computeCardLayout(rendered, cardW, scale)
-	isVideo := videoPath != ""
+	layout := computeCardLayoutDims(rw, rh, cardW, scale)
 	bLayout := computeActionBarLayout(scale, false, isVideo)
+
+	rawZ, rawW, rawH, rawStride := compressNRGBA(raw)
+	var keepRaw *image.NRGBA
+	if len(rawZ) == 0 {
+		keepRaw = raw
+	}
 
 	hwnd, _, _ := pCreateWindowExW.Call(
 		wsExTopmost|wsExToolWin|wsExLayered|wsExNoActivate,
@@ -366,9 +450,14 @@ func (dm *DeckManager) addCardItem(raw *image.NRGBA, videoPath string, dur time.
 
 	item := &ShotItem{
 		ID:           dm.nextID,
-		Raw:          raw,
-		Rendered:     rendered,
-		ThumbBase:    buildThumbBase(rendered),
+		Raw:          keepRaw,
+		RawZ:         rawZ,
+		RawW:         rawW,
+		RawH:         rawH,
+		RawStride:    rawStride,
+		RenderW:      rw,
+		RenderH:      rh,
+		ThumbBase:    thumb,
 		Opts:         opts,
 		CustomWidth:  cardW,
 		VideoPath:    videoPath,
@@ -463,7 +552,8 @@ func (dm *DeckManager) relayout() {
 	n := len(stacked)
 
 	for _, s := range dm.shots {
-		s.Layout = computeCardLayout(s.Rendered, s.CustomWidth, s.Scale)
+		rw, rh := s.renderedDims()
+		s.Layout = computeCardLayoutDims(rw, rh, s.CustomWidth, s.Scale)
 		s.BarLayout = computeActionBarLayout(s.Scale, s.Detached, s.VideoPath != "")
 		if s.Detached {
 			s.TargetA = 255
@@ -541,16 +631,23 @@ func (dm *DeckManager) setAnimRate(ms uint32) {
 	if dm.app.hostHWND == 0 {
 		return
 	}
+	prev := dm.timerInterval
 	if ms == 0 {
 		if dm.timerInterval != 0 {
 			_, _, _ = pKillTimer.Call(dm.app.hostHWND, timerAnimID)
 			dm.timerInterval = 0
+		}
+		if prev == animFastMs {
+			TrimProcessMemory()
 		}
 		return
 	}
 	if dm.timerInterval != ms {
 		_, _, _ = pSetTimer.Call(dm.app.hostHWND, timerAnimID, uintptr(ms), 0)
 		dm.timerInterval = ms
+		if prev == animFastMs && ms == animIdleMs {
+			TrimProcessMemory()
+		}
 	}
 }
 
@@ -899,6 +996,7 @@ func (dm *DeckManager) hideGripImmediate() {
 	dm.gripGoal = 0
 	dm.gripApproachCard = nil
 	dm.gripApproachEdge = ""
+	dm.gripDIB.free()
 	if dm.gripHWND != 0 {
 		_, _, _ = pShowWindow.Call(dm.gripHWND, swHide)
 	}
@@ -950,6 +1048,7 @@ func (dm *DeckManager) applyCardWindow(s *ShotItem) {
 			_, _, _ = pShowWindow.Call(s.HWND, swHide)
 			s.Visible = false
 		}
+		s.freeVisualCaches()
 		return
 	}
 	if !s.Visible {
@@ -958,6 +1057,7 @@ func (dm *DeckManager) applyCardWindow(s *ShotItem) {
 		s.Visible = true
 		s.LastCardState = [4]int32{-999999, -999999, -1, -1}
 	}
+	dm.ensureThumbBase(s)
 
 	// Quantize rim reveal into 0..10 buckets (and 0 / 10 exact) so position/alpha animations NEVER rebuild the DIB!
 	rimBucket := int(math.Round(s.HoverAmt * 8.0))
@@ -1097,6 +1197,7 @@ func (dm *DeckManager) applyDockWindow() {
 			_, _, _ = pShowWindow.Call(dm.dockHWND, swHide)
 			dm.dockVisible = false
 		}
+		dm.dockDIB.free()
 		return
 	}
 	if !dm.dockVisible {
@@ -1166,7 +1267,8 @@ func (dm *DeckManager) resizeShot(s *ShotItem, newWidth int, corner string, show
 	dm.hideGripImmediate()
 	s.CustomWidth = newWidth
 	s.Preview = nil
-	s.Layout = computeCardLayout(s.Rendered, s.CustomWidth, s.Scale)
+	rw, rh := s.renderedDims()
+	s.Layout = computeCardLayoutDims(rw, rh, s.CustomWidth, s.Scale)
 
 	switch corner {
 	case "resize_tl":
@@ -1197,10 +1299,22 @@ func (dm *DeckManager) resizeShot(s *ShotItem, newWidth int, corner string, show
 }
 
 func (dm *DeckManager) rerenderShot(s *ShotItem) {
-	s.Rendered = render.Render(s.Raw, s.Opts)
-	s.ThumbBase = buildThumbBase(s.Rendered)
+	raw := dm.ensureRaw(s)
+	if raw == nil {
+		return
+	}
+	rendered := render.Render(raw, s.Opts)
+	rw, rh := rendered.Bounds().Dx(), rendered.Bounds().Dy()
+	s.RenderW = rw
+	s.RenderH = rh
+	s.ThumbBase = buildThumbBase(rendered)
+	if len(s.RawZ) > 0 {
+		s.Rendered = nil
+	} else {
+		s.Rendered = rendered
+	}
 	s.Preview = nil
-	s.Layout = computeCardLayout(s.Rendered, s.CustomWidth, s.Scale)
+	s.Layout = computeCardLayoutDims(rw, rh, s.CustomWidth, s.Scale)
 	s.BarLayout = computeActionBarLayout(s.Scale, s.Detached, s.VideoPath != "")
 	if !s.Detached {
 		dm.relayout()
@@ -1208,6 +1322,7 @@ func (dm *DeckManager) rerenderShot(s *ShotItem) {
 	dm.applyCardWindow(s)
 	dm.applyBarWindow(s)
 	dm.ensureAnimTimer()
+	TrimProcessMemory()
 }
 
 func (dm *DeckManager) removeShot(s *ShotItem) {
@@ -1231,6 +1346,7 @@ func (dm *DeckManager) removeShot(s *ShotItem) {
 	}
 	dm.relayout()
 	dm.ensureAnimTimer()
+	TrimProcessMemory()
 }
 
 func (dm *DeckManager) dockShotBack(s *ShotItem) {
@@ -1344,6 +1460,7 @@ func (dm *DeckManager) clearStackedShots() {
 	dm.expanded = false
 	dm.relayout()
 	dm.ensureAnimTimer()
+	TrimProcessMemory()
 }
 
 func (dm *DeckManager) toggleExpand() {
@@ -1378,9 +1495,15 @@ func (dm *DeckManager) copyShot(s *ShotItem) {
 		}
 		return
 	}
-	seq, err := WriteClipboardImage(dm.app.hostHWND, s.Rendered)
+	rendered := dm.ensureRendered(s)
+	if rendered == nil {
+		return
+	}
+	seq, err := WriteClipboardImage(dm.app.hostHWND, rendered)
 	if err == nil {
 		dm.app.ignoreClipSeq = seq
+		dm.app.lastClipSig = clipImageDigest(rendered)
+		dm.app.lastClipAt = time.Now()
 		s.ToastText = "Copied!"
 		s.ToastUntil = time.Now().Add(1200 * time.Millisecond)
 		dm.applyBarWindow(s)
@@ -1396,11 +1519,15 @@ func (dm *DeckManager) saveShot(s *ShotItem) {
 	_ = os.MkdirAll(dir, 0o755)
 	name := fmt.Sprintf("DekShot_%s_%02d.png", time.Now().Format("2006-01-02_15-04-05"), s.ID)
 	outPath := filepath.Join(dir, name)
+	rendered := dm.ensureRendered(s)
+	if rendered == nil {
+		return
+	}
 	f, err := os.Create(outPath)
 	if err != nil {
 		return
 	}
-	if err := png.Encode(f, s.Rendered); err != nil {
+	if err := png.Encode(f, rendered); err != nil {
 		_ = f.Close()
 		return
 	}
@@ -1425,7 +1552,8 @@ func (dm *DeckManager) handleAction(s *ShotItem, btnID string) {
 		dm.applyBarWindow(s)
 	case "blur":
 		near := point{X: int32(s.CurX), Y: int32(s.CurY)}
-		updated, ok := RunRedactModal(s.Raw, s.Opts.Redacts, near)
+		raw := dm.ensureRaw(s)
+		updated, ok := RunRedactModal(raw, s.Opts.Redacts, near)
 		if ok {
 			s.Opts.Redacts = updated
 			dm.rerenderShot(s)
@@ -1542,7 +1670,8 @@ func cardWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 			cur := getCursorPos()
 			dx := float64(cur.X-s.DragStart.X) / math.Max(1.0, s.Scale)
 			dy := float64(cur.Y-s.DragStart.Y) / math.Max(1.0, s.Scale)
-			aspect := float64(maxIntWin(1, s.Rendered.Bounds().Dx())) / float64(maxIntWin(1, s.Rendered.Bounds().Dy()))
+			rw, rh := s.renderedDims()
+			aspect := float64(maxIntWin(1, rw)) / float64(maxIntWin(1, rh))
 
 			var deltaW float64
 			switch s.DragKind {
@@ -1583,8 +1712,8 @@ func cardWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 				dm.hideGripImmediate()
 				if s.VideoPath != "" {
 					StartFileDrag(s.ActiveMediaPath())
-				} else {
-					StartImageDrag(s.Rendered, "DekShot")
+				} else if rendered := dm.ensureRendered(s); rendered != nil {
+					StartImageDrag(rendered, "DekShot")
 				}
 				return 0
 			}

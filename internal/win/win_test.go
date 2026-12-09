@@ -362,3 +362,73 @@ func TestWGCWindowIsolationSmoke(t *testing.T) {
 		t.Fatalf("WGC expected isolated red target pixel despite topmost green occluder, got BGR=(%d,%d,%d)", b, g, r)
 	}
 }
+
+func TestLowMemoryCompressionAndOverlayDIBs(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 800, 600))
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			off := y*img.Stride + x*4
+			img.Pix[off] = byte((x / 8) % 256)
+			img.Pix[off+1] = byte((y / 8) % 256)
+			img.Pix[off+2] = 180
+			img.Pix[off+3] = 255
+		}
+	}
+	z, w, h, stride := compressNRGBA(img)
+	if len(z) == 0 || len(z) >= len(img.Pix)/5 {
+		t.Fatalf("expected strong zlib compression, got %d bytes vs raw %d", len(z), len(img.Pix))
+	}
+	dec := decompressNRGBA(z, w, h, stride)
+	if dec == nil || dec.Bounds() != img.Bounds() {
+		t.Fatalf("decompressNRGBA failed")
+	}
+	for i := 0; i < len(img.Pix); i += 137 {
+		if dec.Pix[i] != img.Pix[i] {
+			t.Fatalf("decompressed mismatch at byte %d: got %d want %d", i, dec.Pix[i], img.Pix[i])
+		}
+	}
+
+	// Test CropDIBRegionToNRGBA on a direct in-memory byte slice (always runs even headless).
+	fullPixels := make([]byte, 100*80*4)
+	for y := 20; y < 50; y++ {
+		for x := 30; x < 70; x++ {
+			off := (y*100 + x) * 4
+			fullPixels[off], fullPixels[off+1], fullPixels[off+2], fullPixels[off+3] = 10, 200, 50, 255
+		}
+	}
+	croppedDirect := CropDIBRegionToNRGBA(unsafe.Pointer(&fullPixels[0]), 100, 80, rect{Left: 30, Top: 20, Right: 70, Bottom: 50})
+	if croppedDirect == nil || croppedDirect.Bounds().Dx() != 40 || croppedDirect.Bounds().Dy() != 30 {
+		t.Fatalf("CropDIBRegionToNRGBA direct failed: %v", croppedDirect)
+	}
+	if px := croppedDirect.NRGBAAt(5, 5); px.R != 50 || px.G != 200 || px.B != 10 {
+		t.Fatalf("unexpected cropped BGR->NRGBA pixel: %+v", px)
+	}
+	d1 := clipImageDigest(croppedDirect)
+	if d1 == 0 || d1 != clipImageDigest(croppedDirect) {
+		t.Fatalf("clipImageDigest should be deterministic and non-zero, got %d", d1)
+	}
+
+	vs := VirtualScreenRect()
+	shellHWND, _, _ := pGetShellWindow.Call()
+	brightDC, dimDC, bits, clean, err := CaptureOverlayDIBs(vs)
+	if err != nil {
+		if shellHWND == 0 {
+			TrimProcessMemory()
+			t.Skipf("non-interactive headless desktop (GetShellWindow==0), screen BitBlt skipped: %v", err)
+		}
+		t.Fatalf("CaptureOverlayDIBs failed: %v", err)
+	}
+	if brightDC == 0 || dimDC == 0 || bits == nil {
+		clean()
+		t.Fatal("CaptureOverlayDIBs returned zero handles")
+	}
+	cropped := CropDIBRegionToNRGBA(bits, int(vs.Right-vs.Left), int(vs.Bottom-vs.Top), rect{Left: 10, Top: 10, Right: 90, Bottom: 70})
+	clean()
+	if cropped == nil || cropped.Bounds().Dx() != 80 || cropped.Bounds().Dy() != 60 {
+		t.Fatalf("CropDIBRegionToNRGBA unexpected bounds: %v", cropped)
+	}
+	if clipImageDigest(cropped) != clipImageDigest(cropped) || clipImageDigest(cropped) == 0 {
+		t.Fatalf("clipImageDigest should be deterministic and non-zero")
+	}
+	TrimProcessMemory()
+}

@@ -23,7 +23,10 @@ type hotkeyDialogState struct {
 	canceled  bool
 }
 
-var activeHKDlg *hotkeyDialogState
+var (
+	activeHKDlg        *hotkeyDialogState
+	hotkeyDlgClassInit bool
+)
 
 // RunHotkeyDialog shows a small native shortcut capture dialog and returns the chosen hotkey spec (or "none").
 func RunHotkeyDialog(current string) (string, bool) {
@@ -49,16 +52,19 @@ func RunHotkeyDialog(current string) (string, bool) {
 	defer func() { activeHKDlg = nil }()
 
 	hInst, _, _ := pGetModuleHandleW.Call(0)
-	hArrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 	clsName := utf16Ptr("DekShotHotkeyDlg")
-	wc := wndClassExW{
-		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
-		LpfnWndProc:   syscall.NewCallback(hotkeyDlgWndProc),
-		HInstance:     hInst,
-		HCursor:       hArrow,
-		LpszClassName: clsName,
+	if !hotkeyDlgClassInit {
+		hotkeyDlgClassInit = true
+		hArrow, _, _ := pLoadCursorW.Call(0, idcArrow)
+		wc := wndClassExW{
+			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			LpfnWndProc:   syscall.NewCallback(hotkeyDlgWndProc),
+			HInstance:     hInst,
+			HCursor:       hArrow,
+			LpszClassName: clsName,
+		}
+		_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	}
-	_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	wx := int(work.Left) + (int(work.Right-work.Left)-winW)/2
 	wy := int(work.Top) + (int(work.Bottom-work.Top)-winH)/2

@@ -191,11 +191,13 @@ func newRecorderSession(app *App, absRect rect, targetHWND uintptr) (*RecorderSe
 	return r, nil
 }
 
+var recClassInit bool
+
 func (r *RecorderSession) ensureClasses() {
-	if r.classInit {
+	if recClassInit {
 		return
 	}
-	r.classInit = true
+	recClassInit = true
 	hArrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 
 	wcBorder := wndClassExW{

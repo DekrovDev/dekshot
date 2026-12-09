@@ -40,7 +40,10 @@ type redactModalState struct {
 	canceled   bool
 }
 
-var activeRedact *redactModalState
+var (
+	activeRedact    *redactModalState
+	redactClassInit bool
+)
 
 // RunRedactModal opens an interactive window to pixelate/blur secrets on raw, returning updated RedactRects.
 func RunRedactModal(raw *image.NRGBA, existing []render.RedactRect, nearPt point) ([]render.RedactRect, bool) {
@@ -123,17 +126,22 @@ func RunRedactModal(raw *image.NRGBA, existing []render.RedactRect, nearPt point
 	activeRedact = st
 	defer func() { activeRedact = nil }()
 
+	defer TrimProcessMemory()
+
 	hInst, _, _ := pGetModuleHandleW.Call(0)
-	hArrow, _, _ := pLoadCursorW.Call(0, idcArrow)
 	clsName := utf16Ptr("DekShotRedactClass")
-	wc := wndClassExW{
-		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
-		LpfnWndProc:   syscall.NewCallback(redactWndProc),
-		HInstance:     hInst,
-		HCursor:       hArrow,
-		LpszClassName: clsName,
+	if !redactClassInit {
+		redactClassInit = true
+		hArrow, _, _ := pLoadCursorW.Call(0, idcArrow)
+		wc := wndClassExW{
+			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			LpfnWndProc:   syscall.NewCallback(redactWndProc),
+			HInstance:     hInst,
+			HCursor:       hArrow,
+			LpszClassName: clsName,
+		}
+		_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	}
-	_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	wx := int(work.Left) + (workW-winW)/2
 	wy := int(work.Top) + (workH-winH)/2

@@ -78,6 +78,8 @@ type App struct {
 	rec           *RecorderSession
 	capturing     bool
 	ignoreClipSeq uint32
+	lastClipSig   uint64
+	lastClipAt    time.Time
 	gifMu         sync.Mutex
 	gifResults    []gifDoneResult
 }
@@ -92,6 +94,7 @@ func RunApp(cfg config.Config, cfgPath string, captureNow, recordNow bool) error
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	ConfigureLowMemoryRuntime()
 	EnablePerMonitorDPI()
 	_, _, _ = pOleInitialize.Call(0)
 	defer pOleUninitialize.Call()
@@ -166,6 +169,7 @@ func RunApp(cfg config.Config, cfgPath string, captureNow, recordNow bool) error
 	} else if recordNow {
 		_, _, _ = pPostMessageW.Call(hwnd, wmStartRec, 0, 0)
 	}
+	TrimProcessMemory()
 
 	var m msg
 	for {
@@ -273,11 +277,14 @@ func (a *App) triggerCapture() {
 	if err != nil || shot == nil {
 		return
 	}
+	a.lastClipSig = clipImageDigest(shot)
+	a.lastClipAt = time.Now()
 	a.deck.AddShot(shot)
 	if a.cfg.AutoCopyCapture && len(a.deck.shots) > 0 {
 		last := a.deck.shots[len(a.deck.shots)-1]
 		a.deck.copyShot(last)
 	}
+	TrimProcessMemory()
 }
 
 func (a *App) triggerRecord() {
@@ -472,11 +479,13 @@ func hostWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 					a.deck.AddVideoRecording(res.OutPath, res.FirstFrame, res.Duration)
 				}
 			}
+			TrimProcessMemory()
 		}
 		return 0
 
 	case wmGifDone:
 		a.handleGIFDone()
+		TrimProcessMemory()
 		return 0
 
 	case wmClipboardUpd:
@@ -487,9 +496,20 @@ func hostWndProc(hwnd, umsg, wParam, lParam uintptr) uintptr {
 		if seq == a.ignoreClipSeq {
 			return 0
 		}
+		if owner, _, _ := pGetClipboardOwner.Call(); owner == hwnd {
+			a.ignoreClipSeq = seq
+			return 0
+		}
 		if img, ok := ReadClipboardImage(hwnd); ok {
 			a.ignoreClipSeq = seq
+			sig := clipImageDigest(img)
+			if sig != 0 && sig == a.lastClipSig && time.Since(a.lastClipAt) < 2*time.Second {
+				return 0
+			}
+			a.lastClipSig = sig
+			a.lastClipAt = time.Now()
 			a.deck.AddShot(img)
+			TrimProcessMemory()
 		}
 		return 0
 

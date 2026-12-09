@@ -42,6 +42,15 @@ type gripCandidate struct {
 
 // computeCardLayout builds a tight, borderless-when-idle screenshot card with 4 free corner resize zones.
 func computeCardLayout(rendered *image.NRGBA, cardWidth int, scale float64) cardLayout {
+	rw, rh := 160, 100
+	if rendered != nil && rendered.Bounds().Dx() > 0 && rendered.Bounds().Dy() > 0 {
+		rw = rendered.Bounds().Dx()
+		rh = rendered.Bounds().Dy()
+	}
+	return computeCardLayoutDims(rw, rh, cardWidth, scale)
+}
+
+func computeCardLayoutDims(rw, rh, cardWidth int, scale float64) cardLayout {
 	if cardWidth < 100 {
 		cardWidth = 175
 	}
@@ -56,10 +65,8 @@ func computeCardLayout(rendered *image.NRGBA, cardWidth int, scale float64) card
 		maxImgH = int(math.Round(90 * scale))
 	}
 
-	rw, rh := 160, 100
-	if rendered != nil && rendered.Bounds().Dx() > 0 && rendered.Bounds().Dy() > 0 {
-		rw = rendered.Bounds().Dx()
-		rh = rendered.Bounds().Dy()
+	if rw <= 0 || rh <= 0 {
+		rw, rh = 160, 100
 	}
 	fitScale := math.Min(float64(targetImgW)/float64(rw), float64(maxImgH)/float64(rh))
 	if fitScale > 1.0 && targetImgW <= rw {
@@ -350,6 +357,9 @@ func renderCardBitmap(
 		srcForPreview := shot.ThumbBase
 		if srcForPreview == nil {
 			srcForPreview = shot.Rendered
+		}
+		if srcForPreview == nil {
+			srcForPreview = shot.Raw
 		}
 		shot.Preview = render.ResizeNRGBA(srcForPreview, layout.ImageArea.Dx(), layout.ImageArea.Dy())
 	}

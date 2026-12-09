@@ -10,7 +10,6 @@ import (
 )
 
 type overlayState struct {
-	screenImg *image.NRGBA
 	vsRect    rect
 	windows   []WindowTarget
 
@@ -34,25 +33,17 @@ type overlayState struct {
 	canceled   bool
 }
 
-var activeOverlay *overlayState
+var (
+	activeOverlay    *overlayState
+	overlayClassInit bool
+)
 
 // RunSelectionOverlay captures the screen immediately and lets the user drag a region or click a window.
 // Returns nil, nil if the user cancels with Esc or right-click.
 func RunSelectionOverlay(excludeHWND uintptr) (*image.NRGBA, error) {
-	shot, _, sr, _, ok, err := runOverlayInternal(excludeHWND, false)
+	crop, _, _, _, ok, err := runOverlayInternal(excludeHWND, false)
 	if err != nil || !ok {
 		return nil, err
-	}
-	w, h := int(sr.Right-sr.Left), int(sr.Bottom-sr.Top)
-	if w < 4 || h < 4 {
-		return nil, nil
-	}
-	crop := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		sy := int(sr.Top) + y
-		srcOff := sy*shot.Stride + int(sr.Left)*4
-		dstOff := y * crop.Stride
-		copy(crop.Pix[dstOff:dstOff+crop.Stride], shot.Pix[srcOff:srcOff+crop.Stride])
 	}
 	return crop, nil
 }
@@ -77,17 +68,18 @@ func RunRecordRegionOverlay(excludeHWND uintptr) (rect, uintptr, bool, error) {
 }
 
 func runOverlayInternal(excludeHWND uintptr, recordMode bool) (*image.NRGBA, rect, rect, uintptr, bool, error) {
-	shot, vs, err := CaptureVirtualScreen()
-	if err != nil {
-		return nil, vs, rect{}, 0, false, err
-	}
+	// Trim heap and GDI working set after all temporary overlay DIBs are freed by subsequent defers.
+	defer TrimProcessMemory()
+
+	vs := VirtualScreenRect()
 	w := int(vs.Right - vs.Left)
 	h := int(vs.Bottom - vs.Top)
 
-	brightDC, _, brightClean := CreateOpaqueDIBFromNRGBA(shot, 1.0)
-	defer brightClean()
-	dimDC, _, dimClean := CreateOpaqueDIBFromNRGBA(shot, 0.45)
-	defer dimClean()
+	brightDC, dimDC, brightBits, dibClean, err := CaptureOverlayDIBs(vs)
+	if err != nil {
+		return nil, vs, rect{}, 0, false, err
+	}
+	defer dibClean()
 
 	screenDC, _, _ := pGetDC.Call(0)
 	backDC, _, _ := pCreateCompatibleDC.Call(screenDC)
@@ -113,33 +105,33 @@ func runOverlayInternal(excludeHWND uintptr, recordMode bool) (*image.NRGBA, rec
 	}()
 
 	st := &overlayState{
-		screenImg:     shot,
-		vsRect:        vs,
-		windows:       EnumVisibleWindows(excludeHWND),
-		brightDC:      brightDC,
-		brightCleanup: brightClean,
-		dimDC:         dimDC,
-		dimCleanup:    dimClean,
-		backDC:        backDC,
-		backBmp:       backBmp,
-		backOldBmp:    backOld,
-		recordMode:    recordMode,
-		snapMode:      true,
+		vsRect:     vs,
+		windows:    EnumVisibleWindows(excludeHWND),
+		brightDC:   brightDC,
+		dimDC:      dimDC,
+		backDC:     backDC,
+		backBmp:    backBmp,
+		backOldBmp: backOld,
+		recordMode: recordMode,
+		snapMode:   true,
 	}
 	activeOverlay = st
 	defer func() { activeOverlay = nil }()
 
 	hInst, _, _ := pGetModuleHandleW.Call(0)
-	hCross, _, _ := pLoadCursorW.Call(0, idcCross)
 	clsName := utf16Ptr("DekShotOverlayClass")
-	wc := wndClassExW{
-		CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
-		LpfnWndProc:   syscall.NewCallback(overlayWndProc),
-		HInstance:     hInst,
-		HCursor:       hCross,
-		LpszClassName: clsName,
+	if !overlayClassInit {
+		overlayClassInit = true
+		hCross, _, _ := pLoadCursorW.Call(0, idcCross)
+		wc := wndClassExW{
+			CbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+			LpfnWndProc:   syscall.NewCallback(overlayWndProc),
+			HInstance:     hInst,
+			HCursor:       hCross,
+			LpszClassName: clsName,
+		}
+		_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 	}
-	_, _, _ = pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
 	title := "DekShot Capture"
 	if recordMode {
@@ -176,7 +168,11 @@ func runOverlayInternal(excludeHWND uintptr, recordMode bool) (*image.NRGBA, rec
 	if st.canceled || !st.confirmed {
 		return nil, vs, rect{}, 0, false, nil
 	}
-	return shot, vs, st.selRect, st.selHWND, true, nil
+	var crop *image.NRGBA
+	if !recordMode {
+		crop = CropDIBRegionToNRGBA(brightBits, w, h, st.selRect)
+	}
+	return crop, vs, st.selRect, st.selHWND, true, nil
 }
 
 func (st *overlayState) updateSnapAtCursor() {

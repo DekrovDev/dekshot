@@ -50,7 +50,6 @@ func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, error) {
 	if ok == 0 {
 		return 0, fmt.Errorf("OpenClipboard failed")
 	}
-	defer pCloseClipboard.Call()
 	_, _, _ = pEmptyClipboard.Call()
 
 	pngFmt := ensurePNGFormat()
@@ -68,6 +67,9 @@ func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, error) {
 			_, _, _ = pGlobalFree.Call(h)
 		}
 	}
+	// CloseClipboard BEFORE reading GetClipboardSeq so the returned sequence includes
+	// any clipboard close/delayed-format increment triggered by Windows.
+	_, _, _ = pCloseClipboard.Call()
 	return GetClipboardSeq(), nil
 }
 
@@ -93,19 +95,54 @@ func WriteClipboardFile(hwnd uintptr, filePath string) (uint32, error) {
 	if ok == 0 {
 		return 0, fmt.Errorf("OpenClipboard failed")
 	}
-	defer pCloseClipboard.Call()
 	_, _, _ = pEmptyClipboard.Call()
 
 	h := allocGlobalBytes(buf)
 	if h == 0 {
+		_, _, _ = pCloseClipboard.Call()
 		return 0, fmt.Errorf("GlobalAlloc failed")
 	}
 	r, _, _ := pSetClipboardData.Call(uintptr(cfHDrop), h)
 	if r == 0 {
 		_, _, _ = pGlobalFree.Call(h)
+		_, _, _ = pCloseClipboard.Call()
 		return 0, fmt.Errorf("SetClipboardData(CF_HDROP) failed")
 	}
+	_, _, _ = pCloseClipboard.Call()
 	return GetClipboardSeq(), nil
+}
+
+// clipImageDigest returns a fast FNV-64a fingerprint of dimensions and sampled pixels to suppress duplicate clipboard updates.
+func clipImageDigest(img *image.NRGBA) uint64 {
+	if img == nil {
+		return 0
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || len(img.Pix) == 0 {
+		return 0
+	}
+	const offset64 = uint64(14695981039346656037)
+	const prime64 = uint64(1099511628211)
+	mix := func(hVal, v uint64) uint64 {
+		hVal ^= v
+		return hVal * prime64
+	}
+	hash := mix(offset64, uint64(w))
+	hash = mix(hash, uint64(h))
+	step := len(img.Pix) / 256
+	if step < 4 {
+		step = 4
+	}
+	step &^= 3
+	for i := 0; i+3 < len(img.Pix); i += step {
+		px := uint64(img.Pix[i]) | uint64(img.Pix[i+1])<<8 | uint64(img.Pix[i+2])<<16 | uint64(img.Pix[i+3])<<24
+		hash = mix(hash, px)
+	}
+	if hash == 0 {
+		return 1
+	}
+	return hash
 }
 
 // ReadClipboardImage reads PNG or CF_DIB from the Windows clipboard if an image is present.
