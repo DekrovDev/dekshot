@@ -288,6 +288,7 @@ func CaptureOverlayDIBs(vs rect) (brightDC, dimDC uintptr, brightBits unsafe.Poi
 	if screenDC == 0 {
 		return 0, 0, nil, func() {}, fmt.Errorf("GetDC(0) failed")
 	}
+	defer pReleaseDC.Call(0, screenDC)
 
 	makeDIB := func() (dc, bmp, old uintptr, ptr unsafe.Pointer) {
 		dc, _, _ = pCreateCompatibleDC.Call(screenDC)
@@ -317,7 +318,6 @@ func CaptureOverlayDIBs(vs rect) (brightDC, dimDC uintptr, brightBits unsafe.Poi
 	var dimBits unsafe.Pointer
 	brightDC, bBmp, bOld, brightBits = makeDIB()
 	if brightDC == 0 {
-		_, _, _ = pReleaseDC.Call(0, screenDC)
 		return 0, 0, nil, func() {}, fmt.Errorf("CreateDIBSection bright failed")
 	}
 
@@ -333,7 +333,6 @@ func CaptureOverlayDIBs(vs rect) (brightDC, dimDC uintptr, brightBits unsafe.Poi
 			srcCopy,
 		)
 	}
-	_, _, _ = pReleaseDC.Call(0, screenDC)
 	if ok == 0 {
 		_, _, _ = pSelectObject.Call(brightDC, bOld)
 		_, _, _ = pDeleteObject.Call(bBmp)
