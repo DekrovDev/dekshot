@@ -1298,6 +1298,36 @@ func (dm *DeckManager) resizeShot(s *ShotItem, newWidth int, corner string, show
 	dm.ensureAnimTimer()
 }
 
+// burnRedactions permanently replaces the card's source pixels with the
+// redacted result, wipes previous buffers from memory and clears a matching
+// clipboard copy. It reports whether the clipboard was cleared.
+func (dm *DeckManager) burnRedactions(s *ShotItem, raw *image.NRGBA, rects []render.RedactRect) bool {
+	clipSig := clipImageDigest(raw)
+	burned := render.CloneNRGBA(raw)
+	render.ApplyRedacts(burned, rects)
+	for i := range raw.Pix {
+		raw.Pix[i] = 0
+	}
+	for i := range s.RawZ {
+		s.RawZ[i] = 0
+	}
+	for _, img := range []*image.NRGBA{s.Rendered, s.ThumbBase, s.Preview} {
+		if img == nil {
+			continue
+		}
+		for i := range img.Pix {
+			img.Pix[i] = 0
+		}
+	}
+	s.RawZ = nil
+	s.Raw = burned
+	s.RawW = burned.Bounds().Dx()
+	s.RawH = burned.Bounds().Dy()
+	s.RawStride = burned.Stride
+	s.Opts.Redacts = nil
+	return ClearClipboardImageIfMatches(dm.app.hostHWND, clipSig)
+}
+
 func (dm *DeckManager) rerenderShot(s *ShotItem) {
 	raw := dm.ensureRaw(s)
 	if raw == nil {
@@ -1553,11 +1583,19 @@ func (dm *DeckManager) handleAction(s *ShotItem, btnID string) {
 	case "blur":
 		near := point{X: int32(s.CurX), Y: int32(s.CurY)}
 		raw := dm.ensureRaw(s)
-		updated, ok := RunRedactModal(raw, s.Opts.Redacts, near)
+		updated, burn, ok := RunRedactModal(raw, s.Opts.Redacts, near)
 		if ok {
-			s.Opts.Redacts = updated
+			if burn {
+				dm.burnRedactions(s, raw, updated)
+			} else {
+				s.Opts.Redacts = updated
+			}
 			dm.rerenderShot(s)
-			s.ToastText = "Blurred"
+			if burn {
+				s.ToastText = "Original deleted"
+			} else {
+				s.ToastText = "Blurred"
+			}
 			s.ToastUntil = time.Now().Add(1000 * time.Millisecond)
 			dm.applyBarWindow(s)
 		}

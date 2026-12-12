@@ -104,6 +104,50 @@ func TestApplyRedacts(t *testing.T) {
 	}
 }
 
+func TestApplyRedactsSolid(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 40, 40))
+	for y := 0; y < 40; y++ {
+		for x := 0; x < 40; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 100, B: 50, A: 255})
+		}
+	}
+	ApplyRedacts(img, []RedactRect{
+		{X0: 0.25, Y0: 0.25, X1: 0.75, Y1: 0.75, Mode: RedactSolid},
+	})
+	for y := 10; y < 30; y++ {
+		for x := 10; x < 30; x++ {
+			if got := img.NRGBAAt(x, y); got != (color.NRGBA{A: 255}) {
+				t.Fatalf("solid redaction at (%d,%d) = %+v, want opaque black", x, y, got)
+			}
+		}
+	}
+	if got := img.NRGBAAt(2, 2); got != (color.NRGBA{R: 200, G: 100, B: 50, A: 255}) {
+		t.Fatalf("outside solid redaction modified: %+v", got)
+	}
+}
+
+func TestCropNRGBA(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 10, 10))
+	for y := 0; y < 10; y++ {
+		for x := 0; x < 10; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 10), G: uint8(y * 10), B: 7, A: 255})
+		}
+	}
+	got := CropNRGBA(src, image.Rect(2, 3, 7, 9))
+	if got.Bounds() != image.Rect(0, 0, 5, 6) {
+		t.Fatalf("bounds = %v, want 5x6", got.Bounds())
+	}
+	if got.NRGBAAt(0, 0) != src.NRGBAAt(2, 3) {
+		t.Fatalf("crop origin = %+v, want %+v", got.NRGBAAt(0, 0), src.NRGBAAt(2, 3))
+	}
+	if got.NRGBAAt(4, 5) != src.NRGBAAt(6, 8) {
+		t.Fatalf("crop corner = %+v, want %+v", got.NRGBAAt(4, 5), src.NRGBAAt(6, 8))
+	}
+	if clamped := CropNRGBA(src, image.Rect(-5, -5, 3, 3)); clamped.Bounds() != image.Rect(0, 0, 3, 3) {
+		t.Fatalf("clamped bounds = %v, want 3x3", clamped.Bounds())
+	}
+}
+
 func TestScaleToFitAndParseHex(t *testing.T) {
 	src := makeCheckerImage(400, 200)
 	scaled := ScaleToFit(src, 100, 100)

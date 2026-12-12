@@ -24,6 +24,23 @@ func CloneNRGBA(src image.Image) *image.NRGBA {
 	return dst
 }
 
+// CropNRGBA returns a copy of src restricted to r (clamped to src bounds).
+func CropNRGBA(src *image.NRGBA, r image.Rectangle) *image.NRGBA {
+	if src == nil {
+		return nil
+	}
+	r = r.Intersect(src.Bounds())
+	if r.Empty() {
+		return image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	for y := 0; y < r.Dy(); y++ {
+		srcOff := src.PixOffset(r.Min.X, r.Min.Y+y)
+		copy(dst.Pix[y*dst.Stride:(y+1)*dst.Stride], src.Pix[srcOff:srcOff+r.Dx()*4])
+	}
+	return dst
+}
+
 // ApplyRedacts obscures normalized regions on dst in-place.
 func ApplyRedacts(dst *image.NRGBA, rects []RedactRect) {
 	if dst == nil || len(rects) == 0 {
@@ -43,9 +60,25 @@ func ApplyRedacts(dst *image.NRGBA, rects []RedactRect) {
 		}
 		if rr.Mode == RedactBlur {
 			blurRegion(dst, x0, y0, x1, y1, maxInt(6, minInt(x1-x0, y1-y0)/6))
+		} else if rr.Mode == RedactSolid {
+			fillRegion(dst, x0, y0, x1, y1)
 		} else {
 			block := maxInt(8, minInt(16, minInt(x1-x0, y1-y0)/3))
 			pixelateRegion(dst, x0, y0, x1, y1, block)
+		}
+	}
+}
+
+// fillRegion replaces a region with fully opaque black so no original signal remains.
+func fillRegion(img *image.NRGBA, x0, y0, x1, y1 int) {
+	for y := y0; y < y1; y++ {
+		row := y * img.Stride
+		for x := x0; x < x1; x++ {
+			i := row + x*4
+			img.Pix[i] = 0
+			img.Pix[i+1] = 0
+			img.Pix[i+2] = 0
+			img.Pix[i+3] = 255
 		}
 	}
 }

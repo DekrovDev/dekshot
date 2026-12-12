@@ -121,12 +121,15 @@ var (
 	pSelectObject       = gdi32.NewProc("SelectObject")
 	pDeleteObject       = gdi32.NewProc("DeleteObject")
 	pBitBlt             = gdi32.NewProc("BitBlt")
+	pStretchBlt         = gdi32.NewProc("StretchBlt")
+	pSetStretchBltMode  = gdi32.NewProc("SetStretchBltMode")
 	pCreateSolidBrush   = gdi32.NewProc("CreateSolidBrush")
 	pCreateRectRgn      = gdi32.NewProc("CreateRectRgn")
 	pCombineRgn         = gdi32.NewProc("CombineRgn")
 	pCreatePen          = gdi32.NewProc("CreatePen")
 	pRoundRect          = gdi32.NewProc("RoundRect")
 	pRectangle          = gdi32.NewProc("Rectangle")
+	pGetStockObject     = gdi32.NewProc("GetStockObject")
 	pCreateFontW        = gdi32.NewProc("CreateFontW")
 	pSetBkMode          = gdi32.NewProc("SetBkMode")
 	pSetTextColor       = gdi32.NewProc("SetTextColor")
@@ -186,6 +189,8 @@ const (
 	wmLButtonUp      = 0x0202
 	wmRButtonDown    = 0x0204
 	wmRButtonUp      = 0x0205
+	wmMButtonDown    = 0x0207
+	wmMButtonUp      = 0x0208
 	wmMouseLeave     = 0x02A3
 	wmMouseWheel     = 0x020A
 	wmHotKey         = 0x0312
@@ -217,6 +222,7 @@ const (
 	gmemMoveable = 0x0002
 	cfDIB        = 8
 	cfHDrop      = 15
+	hollowBrush  = 5 // GetStockObject(NULL_BRUSH)
 
 	gwlExStyle = ^uintptr(19) // -20
 	gwlStyle   = ^uintptr(15) // -16
@@ -225,6 +231,7 @@ const (
 	dwmwaCloaked             = 14
 
 	idcArrow   = 32512
+	idcWait    = 32514
 	idcCross   = 32515
 	idcHand     = 32649
 	idcSizeAll  = 32646

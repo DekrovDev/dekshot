@@ -145,6 +145,26 @@ func clipImageDigest(img *image.NRGBA) uint64 {
 	return hash
 }
 
+// ClearClipboardImageIfMatches empties the clipboard when it still holds an
+// image whose sampled digest matches sig, so a destroyed original cannot
+// survive as a clipboard copy.
+func ClearClipboardImageIfMatches(hwnd uintptr, sig uint64) bool {
+	if sig == 0 {
+		return false
+	}
+	img, ok := ReadClipboardImage(hwnd)
+	if !ok || clipImageDigest(img) != sig {
+		return false
+	}
+	opened, _, _ := pOpenClipboard.Call(hwnd)
+	if opened == 0 {
+		return false
+	}
+	_, _, _ = pEmptyClipboard.Call()
+	_, _, _ = pCloseClipboard.Call()
+	return true
+}
+
 // ReadClipboardImage reads PNG or CF_DIB from the Windows clipboard if an image is present.
 func ReadClipboardImage(hwnd uintptr) (*image.NRGBA, bool) {
 	pngFmt := ensurePNGFormat()

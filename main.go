@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
+	"strings"
 
 	"github.com/DekrovDev/dekshot/internal/config"
+	"github.com/DekrovDev/dekshot/internal/ocr"
 	"github.com/DekrovDev/dekshot/internal/record"
 	"github.com/DekrovDev/dekshot/internal/render"
 	"github.com/DekrovDev/dekshot/internal/win"
@@ -19,6 +23,10 @@ func main() {
 	recordFlag := flag.Bool("record", false, "Open screen recording region overlay immediately")
 	renderInFlag := flag.String("render", "", "CLI mode: input PNG file path to style and export")
 	gifInFlag := flag.String("to-gif", "", "CLI mode: input MP4 file path to convert to animated GIF")
+	ocrInFlag := flag.String("ocr", "", "CLI mode: input PNG file path to recognize text and print lines as JSON")
+	redactTextFlag := flag.String("redact-text", "", "CLI mode: input PNG file path to auto-redact all recognized text")
+	redactModeFlag := flag.String("redact-mode", "solid", "Redaction mode for --redact-text: solid, pixelate or blur")
+	suspectsFlag := flag.Bool("suspects", false, "With --redact-text: only redact sensitive-looking tokens (emails, keys, IPs, ...)")
 	renderOutFlag := flag.String("out", "", "CLI mode: output PNG or GIF file path")
 	presetFlag := flag.String("preset", "", "Style preset: crisp, card, frame, glow, raw")
 	paddingFlag := flag.Int("padding", -1, "Card padding in px")
@@ -65,24 +73,140 @@ func main() {
 		return
 	}
 
+	if *ocrInFlag != "" {
+		img, err := decodePNGFile(*ocrInFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "OCR error: %v\n", err)
+			os.Exit(1)
+		}
+		lines, err := ocr.Recognize(img)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "OCR error: %v\n", err)
+			os.Exit(1)
+		}
+		type wordJSON struct {
+			Text     string `json:"text"`
+			Category string `json:"category,omitempty"`
+			X        int    `json:"x"`
+			Y        int    `json:"y"`
+			W        int    `json:"w"`
+			H        int    `json:"h"`
+		}
+		type lineJSON struct {
+			Text  string     `json:"text"`
+			X     int        `json:"x"`
+			Y     int        `json:"y"`
+			W     int        `json:"w"`
+			H     int        `json:"h"`
+			Words []wordJSON `json:"words,omitempty"`
+		}
+		out := make([]lineJSON, 0, len(lines))
+		for _, ln := range lines {
+			words := make([]wordJSON, 0, len(ln.Words))
+			for _, wd := range ln.Words {
+				words = append(words, wordJSON{Text: wd.Text, Category: ocr.ClassifyToken(wd.Text), X: wd.Rect.Min.X, Y: wd.Rect.Min.Y, W: wd.Rect.Dx(), H: wd.Rect.Dy()})
+			}
+			out = append(out, lineJSON{Text: ln.Text, X: ln.Rect.Min.X, Y: ln.Rect.Min.Y, W: ln.Rect.Dx(), H: ln.Rect.Dy(), Words: words})
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(struct {
+			Lines []lineJSON `json:"lines"`
+		}{out}); err != nil {
+			fmt.Fprintf(os.Stderr, "OCR output error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *redactTextFlag != "" {
+		if *renderOutFlag == "" {
+			fmt.Fprintf(os.Stderr, "--out is required with --redact-text\n")
+			os.Exit(1)
+		}
+		img, err := decodePNGFile(*redactTextFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Redact error: %v\n", err)
+			os.Exit(1)
+		}
+		lines, err := ocr.Recognize(img)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Redact error: %v\n", err)
+			os.Exit(1)
+		}
+		w, h := img.Bounds().Dx(), img.Bounds().Dy()
+		mode := render.RedactSolid
+		switch {
+		case strings.EqualFold(*redactModeFlag, "blur"):
+			mode = render.RedactBlur
+		case strings.EqualFold(*redactModeFlag, "pixelate"):
+			mode = render.RedactPixelate
+		}
+		var rects []render.RedactRect
+		if *suspectsFlag {
+			var allWords []ocr.Word
+			var flags []bool
+			for _, ln := range lines {
+				allWords = append(allWords, ln.Words...)
+				flags = append(flags, ocr.FlagSensitive(ln.Words)...)
+			}
+			ocr.PropagateDuplicates(allWords, flags)
+			words := make([]ocr.Word, 0)
+			for i, wd := range allWords {
+				if flags[i] {
+					words = append(words, wd)
+				}
+			}
+			rects = ocr.WordsToRedactRects(words, w, h, 3, mode)
+		} else {
+			lines = ocr.Pad(lines, w, h, 3)
+			rects = ocr.ToRedactRects(lines, w, h, mode)
+		}
+		render.ApplyRedacts(img, rects)
+		outFile, err := os.Create(*renderOutFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Redact error: %v\n", err)
+			os.Exit(1)
+		}
+		if err := png.Encode(outFile, img); err != nil {
+			_ = outFile.Close()
+			fmt.Fprintf(os.Stderr, "Redact error: %v\n", err)
+			os.Exit(1)
+		}
+		if err := outFile.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "Redact error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Redacted %d text segment(s) into %s\n", len(rects), *renderOutFlag)
+		return
+	}
+
 	if err := win.RunApp(cfg, cfgPath, *captureFlag, *recordFlag); err != nil {
 		fmt.Fprintf(os.Stderr, "DekShot startup error: %v\n", err)
 		os.Exit(1)
 	}
 }
 
+func decodePNGFile(path string) (*image.NRGBA, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	src, err := png.Decode(f)
+	if err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return render.CloneNRGBA(src), nil
+}
+
 func runCLIRender(cfg config.Config, inPath, outPath, preset string, padding, radius, bw int, bColor, aspect string) error {
 	if outPath == "" {
 		return fmt.Errorf("--out is required with --render")
 	}
-	f, err := os.Open(inPath)
+	src, err := decodePNGFile(inPath)
 	if err != nil {
 		return err
-	}
-	src, err := png.Decode(f)
-	_ = f.Close()
-	if err != nil {
-		return fmt.Errorf("decode %s: %w", inPath, err)
 	}
 
 	opts := render.DefaultOptions()

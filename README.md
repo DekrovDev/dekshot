@@ -49,8 +49,12 @@ Built directly on Win32, GDI, DWM, WASAPI, Windows Graphics Capture, and Media F
   - The action pill (`Copy`, `Style`, `Blur`, `Save`, `To Stack`, `Close`) floats outside below the screenshot without covering the image.
   - Anti-aliased SDF rounded corners, hairline border, soft shadow, colored frame/glow, or gradient card background with aspect ratio presets (`Auto`, `16:9`, `4:3`, `1:1`).
 
-- **Secret Redaction (`Blur`):**
-  - Draw rectangles directly over tokens, passwords, keys, or emails to pixelate or blur sensitive areas before copying or sharing.
+- **Secret Redaction (`Solid` / `Blur` / `Pixelate`) + One-Click Text Detection:**
+  - Draw rectangles directly over tokens, passwords, keys, or emails before copying or sharing. **`Solid`** (fully opaque fill) is the default and the only irreversible mode: blur and pixelation are cosmetic and can be reversed with tools like Depix/Unredacter.
+  - **`Detect Text`** runs the built-in Windows OCR engine (`Windows.Media.Ocr` — no bundled models, no extra runtime) and outlines every recognized **word**. Suspicious tokens are pre-selected while normal prose stays untouched: emails, URLs and credentials-in-URLs, IPv4/IPv6/MAC, phone numbers, card numbers (Luhn-checked), IBANs (mod-97 checked), JWTs, PEM private keys, and vendor keys (`sk-`, Stripe, GitHub, GitLab, Slack, AWS, Google, npm, PyPI, Hugging Face), plus values after `password:` / `token=`.
+  - Click a word to toggle it, **drag** across words to select or deselect a whole run, hover to see what OCR read and its category, then use **`All` / `None` / `Suspects`** and **`Apply (N)`** (or `Done`). Adjacent selected words are merged into one tight solid segment, and the result is re-OCR'd after applying to warn if anything is still readable. Repeated values (the same secret in several places) are matched as a group, and the hover label shows how many occurrences exist (`×N`). Runs fully locally; exports are freshly re-encoded PNGs with no EXIF or trailing data.
+  - After `Done`, DekShot asks whether to **delete the original screenshot**: `Delete original` wipes the in-memory source and compressed backup, replaces the card with the already-redacted image (so the redaction can no longer be cleared or undone), and clears the clipboard copy if it still holds the original. `Keep original` leaves the redaction editable.
+  - **Zoom & pan:** the mouse wheel zooms around the cursor (1×–8×) and dragging with the middle mouse button pans while zoomed in, so single words and thin characters can be inspected and clicked precisely.
 
 - **Configurable Hotkeys & Ultra-Low Footprint:**
   - Change screenshot or recording shortcuts directly from the tray (**`Change Screenshot Hotkey...`** / **`Change Record Hotkey...`**) or edit `%APPDATA%\dekshot\config.json` (supports combos like `Ctrl+Shift+X`, `Ctrl+Shift+R`, `PrintScreen`, `F9`, or `none`).
@@ -75,6 +79,9 @@ dekshot-debug.exe --version
 dekshot-debug.exe --capture
 dekshot-debug.exe --record
 dekshot-debug.exe --render input.png --out styled.png --preset card --aspect 16:9
+dekshot-debug.exe --ocr input.png
+dekshot-debug.exe --redact-text input.png --out redacted.png --redact-mode solid
+dekshot-debug.exe --redact-text input.png --out redacted.png --suspects
 dekshot-debug.exe --to-gif recording.mp4 --out recording.gif
 ```
 

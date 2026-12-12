@@ -61,6 +61,7 @@ type RedactMode string
 const (
 	RedactPixelate RedactMode = "pixelate"
 	RedactBlur     RedactMode = "blur"
+	RedactSolid    RedactMode = "solid"
 )
 
 // RedactRect represents a sensitive region in normalized [0..1] source-image coordinates.
