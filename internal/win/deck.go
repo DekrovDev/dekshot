@@ -615,7 +615,7 @@ func (dm *DeckManager) relayout() {
 		ty := float64(curY - s.Layout.Height)
 		if !s.Visible && s.CurAlpha == 0 {
 			s.CurX = tx
-			s.CurY = dockY - float64(s.Layout.Height/2)
+			s.CurY = ty + float64(int(math.Round(10*scale)))
 		}
 		s.TargetX = tx
 		s.TargetY = ty
@@ -1303,6 +1303,9 @@ func (dm *DeckManager) resizeShot(s *ShotItem, newWidth int, corner string, show
 // clipboard copy. It reports whether the clipboard was cleared.
 func (dm *DeckManager) burnRedactions(s *ShotItem, raw *image.NRGBA, rects []render.RedactRect) bool {
 	clipSig := clipImageDigest(raw)
+	transfer := flattenImageForTransfer(raw)
+	transferSig := clipImageDigest(transfer)
+	clear(transfer.Pix)
 	burned := render.CloneNRGBA(raw)
 	render.ApplyRedacts(burned, rects)
 	for i := range raw.Pix {
@@ -1325,7 +1328,7 @@ func (dm *DeckManager) burnRedactions(s *ShotItem, raw *image.NRGBA, rects []ren
 	s.RawH = burned.Bounds().Dy()
 	s.RawStride = burned.Stride
 	s.Opts.Redacts = nil
-	return ClearClipboardImageIfMatches(dm.app.hostHWND, clipSig)
+	return ClearClipboardImageIfMatches(dm.app.hostHWND, clipSig, transferSig)
 }
 
 func (dm *DeckManager) rerenderShot(s *ShotItem) {
@@ -1529,10 +1532,10 @@ func (dm *DeckManager) copyShot(s *ShotItem) {
 	if rendered == nil {
 		return
 	}
-	seq, err := WriteClipboardImage(dm.app.hostHWND, rendered)
+	seq, digest, err := WriteClipboardImage(dm.app.hostHWND, rendered)
 	if err == nil {
 		dm.app.ignoreClipSeq = seq
-		dm.app.lastClipSig = clipImageDigest(rendered)
+		dm.app.lastClipSig = digest
 		dm.app.lastClipAt = time.Now()
 		s.ToastText = "Copied!"
 		s.ToastUntil = time.Now().Add(1200 * time.Millisecond)

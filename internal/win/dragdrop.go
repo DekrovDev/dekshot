@@ -402,7 +402,8 @@ func StartImageDrag(img *image.NRGBA, prefix string) bool {
 	if err != nil {
 		return false
 	}
-	if err := png.Encode(f, img); err != nil {
+	flat := flattenImageForTransfer(img)
+	if err := png.Encode(f, flat); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
 		return false

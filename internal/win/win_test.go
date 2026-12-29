@@ -35,6 +35,29 @@ func TestDIBRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOpaqueTransferClipboardDigest(t *testing.T) {
+	original := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	original.SetNRGBA(1, 0, color.NRGBA{R: 220, G: 90, B: 40, A: 255})
+
+	transfer := flattenImageForTransfer(original)
+	if got := transfer.NRGBAAt(0, 0); got != (color.NRGBA{R: 24, G: 24, B: 27, A: 255}) {
+		t.Fatalf("transfer background = %+v", got)
+	}
+	if got := original.NRGBAAt(0, 0); got.A != 0 {
+		t.Fatalf("original alpha changed: %d", got.A)
+	}
+	decoded, ok := decodeCF_DIB(encodeCF_DIB32(transfer))
+	if !ok {
+		t.Fatal("decode CF_DIB transfer")
+	}
+	if clipImageDigest(decoded) != clipImageDigest(transfer) {
+		t.Fatal("transferred image digest does not match the clipboard copy")
+	}
+	if clipImageDigest(decoded) == clipImageDigest(original) {
+		t.Fatal("transparent original and opaque copy must have separate digests")
+	}
+}
+
 func TestCardAndDockRendering(t *testing.T) {
 	raw := image.NewNRGBA(image.Rect(0, 0, 320, 180))
 	for y := 0; y < 180; y++ {

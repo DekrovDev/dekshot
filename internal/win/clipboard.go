@@ -31,24 +31,28 @@ func GetClipboardSeq() uint32 {
 	return uint32(r)
 }
 
-// WriteClipboardImage writes both PNG (preserving alpha transparency) and CF_DIB (for legacy apps)
-// and returns the new clipboard sequence number.
-func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, error) {
+// flattenImageForTransfer gives photo destinations a dark background for transparent pixels.
+func flattenImageForTransfer(img *image.NRGBA) *image.NRGBA {
+	return render.CompositeOpaque(img, color.NRGBA{R: 24, G: 24, B: 27, A: 255})
+}
+
+// WriteClipboardImage writes PNG and CF_DIB and returns the clipboard sequence
+// number and a digest of the image written.
+func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, uint64, error) {
 	if img == nil {
-		return 0, fmt.Errorf("nil image")
+		return 0, 0, fmt.Errorf("nil image")
 	}
+	flat := flattenImageForTransfer(img)
 	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, img); err != nil {
-		return 0, err
+	if err := png.Encode(&pngBuf, flat); err != nil {
+		return 0, 0, err
 	}
 
-	// Flatten onto dark-neutral or white for legacy CF_DIB consumers that ignore alpha.
-	flat := render.CompositeOpaque(img, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
 	dibBytes := encodeCF_DIB32(flat)
 
 	ok, _, _ := pOpenClipboard.Call(hwnd)
 	if ok == 0 {
-		return 0, fmt.Errorf("OpenClipboard failed")
+		return 0, 0, fmt.Errorf("OpenClipboard failed")
 	}
 	_, _, _ = pEmptyClipboard.Call()
 
@@ -70,7 +74,7 @@ func WriteClipboardImage(hwnd uintptr, img *image.NRGBA) (uint32, error) {
 	// CloseClipboard BEFORE reading GetClipboardSeq so the returned sequence includes
 	// any clipboard close/delayed-format increment triggered by Windows.
 	_, _, _ = pCloseClipboard.Call()
-	return GetClipboardSeq(), nil
+	return GetClipboardSeq(), clipImageDigest(flat), nil
 }
 
 // WriteClipboardFile places a single file path as CF_HDROP onto the Windows clipboard so Ctrl+V pastes the file in Telegram, Explorer, or browsers.
@@ -146,23 +150,27 @@ func clipImageDigest(img *image.NRGBA) uint64 {
 }
 
 // ClearClipboardImageIfMatches empties the clipboard when it still holds an
-// image whose sampled digest matches sig, so a destroyed original cannot
-// survive as a clipboard copy.
-func ClearClipboardImageIfMatches(hwnd uintptr, sig uint64) bool {
-	if sig == 0 {
+// image whose sampled digest matches the original or its opaque transfer copy.
+func ClearClipboardImageIfMatches(hwnd uintptr, originalSig, transferSig uint64) bool {
+	if originalSig == 0 {
 		return false
 	}
+	sequence := GetClipboardSeq()
 	img, ok := ReadClipboardImage(hwnd)
-	if !ok || clipImageDigest(img) != sig {
+	digest := clipImageDigest(img)
+	if !ok || (digest != originalSig && digest != transferSig) {
 		return false
 	}
 	opened, _, _ := pOpenClipboard.Call(hwnd)
 	if opened == 0 {
 		return false
 	}
-	_, _, _ = pEmptyClipboard.Call()
-	_, _, _ = pCloseClipboard.Call()
-	return true
+	defer pCloseClipboard.Call()
+	if GetClipboardSeq() != sequence {
+		return false
+	}
+	cleared, _, _ := pEmptyClipboard.Call()
+	return cleared != 0
 }
 
 // ReadClipboardImage reads PNG or CF_DIB from the Windows clipboard if an image is present.

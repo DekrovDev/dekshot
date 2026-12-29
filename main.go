@@ -16,7 +16,7 @@ import (
 	"github.com/DekrovDev/dekshot/internal/win"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 func main() {
 	captureFlag := flag.Bool("capture", false, "Open capture overlay immediately")
